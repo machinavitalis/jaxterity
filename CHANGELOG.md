@@ -13,6 +13,8 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 - **`jaxterity checkup --captures DIR` reads the on-device file names**:
   `cmd_*.json` beside `commanded_*.json`, and `load_trace.json` beside
   `aggregate_load_trace.json`.
+- **The on-device capture scripts stamp each capture's UTC time**: a top-level
+  `captured_utc` (RFC 3339) in `scripts/lekiwi_{commanded,load,thermal,wheel,backlash}_capture.py`.
 
 ## [1.3.0] - 2026-11-09
 

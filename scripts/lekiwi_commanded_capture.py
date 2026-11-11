@@ -45,6 +45,7 @@ import json
 import math
 import signal
 import time
+from datetime import datetime, timezone
 
 from scservo_sdk import COMM_SUCCESS, PacketHandler, PortHandler
 
@@ -385,6 +386,9 @@ def main() -> int:
         # 2. commanded multisine about the center (torque stays ON throughout).
         dt = 1.0 / args.rate_hz
         t0 = time.perf_counter()
+        # The capture's own wall time, RFC 3339 UTC, as its first sample is taken: a
+        # file's modification time is only an upper bound on when it was measured.
+        captured_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         next_tick = t0
         while not aborted:
             t = time.perf_counter() - t0
@@ -433,6 +437,7 @@ def main() -> int:
     rate = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) > 1 else 0.0
     out = {
         "schema": "lekiwi-commanded-capture-v1",
+        "captured_utc": captured_utc,
         "joint": cj["joint"],
         "servo_id": sid,
         "dry_run": args.dry_run,

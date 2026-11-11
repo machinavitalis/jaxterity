@@ -43,6 +43,7 @@ import argparse
 import json
 import signal
 import time
+from datetime import datetime, timezone
 
 from scservo_sdk import COMM_SUCCESS, PacketHandler, PortHandler
 
@@ -135,6 +136,9 @@ def main() -> int:
     energized: set[int] = set()
     aborted = False
     t0 = time.perf_counter()
+    # The capture's own wall time, RFC 3339 UTC, as its first sample is taken: a
+    # file's modification time is only an upper bound on when it was measured.
+    captured_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def sweep(sid: int, start: int, end: int, phase: str) -> None:
         """Ramp the goal from *start* to *end* at the bounded rate, logging."""
@@ -216,6 +220,7 @@ def main() -> int:
     rate = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0.0
     out = {
         "schema": SCHEMA,
+        "captured_utc": captured_utc,
         "servo_ids": swept,
         "joints": {str(sid): rows[sid].get("joint", "") for sid in swept},
         "aborted": aborted,

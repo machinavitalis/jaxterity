@@ -51,6 +51,7 @@ import argparse
 import json
 import signal
 import time
+from datetime import datetime, timezone
 
 from scservo_sdk import COMM_SUCCESS, PacketHandler, PortHandler
 
@@ -163,6 +164,9 @@ def main() -> int:
     samples: list[tuple] = []
     phases: list[dict] = []
     t0 = time.perf_counter()
+    # The capture's own wall time, RFC 3339 UTC, as its first sample is taken: a
+    # file's modification time is only an upper bound on when it was measured.
+    captured_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def log_for(seconds: float, phase: str) -> None:
         """Poll every servo at the sample rate for ``seconds``, tagging the phase."""
@@ -241,6 +245,7 @@ def main() -> int:
     rate = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0.0
     out = {
         "schema": SCHEMA,
+        "captured_utc": captured_utc,
         "servo_ids": ids,
         "joints": {str(sid): joints.get(sid, "") for sid in ids},
         "dry_run": args.dry_run,

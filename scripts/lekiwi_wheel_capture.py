@@ -49,6 +49,7 @@ import argparse
 import json
 import signal
 import time
+from datetime import datetime, timezone
 
 from scservo_sdk import COMM_SUCCESS, PacketHandler, PortHandler
 
@@ -148,6 +149,9 @@ def main() -> int:
     samples: list[tuple] = []
     aborted = False
     t0 = time.perf_counter()
+    # The capture's own wall time, RFC 3339 UTC, as its first sample is taken: a
+    # file's modification time is only an upper bound on when it was measured.
+    captured_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def log_for(sid: int, seconds: float, phase: str, commanded: int) -> None:
         period = 1.0 / args.rate_hz
@@ -209,6 +213,7 @@ def main() -> int:
     rate = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0.0
     out = {
         "schema": SCHEMA,
+        "captured_utc": captured_utc,
         "servo_ids": ids,
         "joints": {str(sid): names.get(sid, "") for sid in ids},
         "aborted": aborted,

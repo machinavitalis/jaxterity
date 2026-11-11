@@ -31,6 +31,7 @@ import json
 import math
 import signal
 import time
+from datetime import datetime, timezone
 
 from scservo_sdk import COMM_SUCCESS, PacketHandler, PortHandler
 
@@ -295,6 +296,9 @@ def main() -> int:
     aborted = False
     dt = 1.0 / args.rate_hz
     t0 = time.perf_counter()
+    # The capture's own wall time, RFC 3339 UTC, as its first sample is taken: a
+    # file's modification time is only an upper bound on when it was measured.
+    captured_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     next_tick = t0
     try:
         while not aborted:
@@ -339,6 +343,7 @@ def main() -> int:
     ts = [s[0] for s in samples]
     out = {
         "schema": "lekiwi-load-capture-v1",
+        "captured_utc": captured_utc,
         "servo_ids": ids,
         "joints": {sid: cal_by_id[sid]["joint"] for sid in ids},
         "aborted": aborted,
