@@ -97,8 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument(
         "--captures",
         default=None,
-        help="Directory of commanded-excitation capture JSONs (commanded_*.json; "
-        "an aggregate_load_trace.json there is picked up for the battery fit). "
+        help="Directory of commanded-excitation capture JSONs (commanded_*.json, "
+        "or the on-device names cmd_*.json; an aggregate_load_trace.json or "
+        "load_trace.json there is picked up for the battery fit). "
         "Required unless --plan-out is given.",
     )
     chk.add_argument(
@@ -300,6 +301,14 @@ def _run_checkup_plan(args) -> int:
     return 0 if plan.feasible_entries else 1
 
 
+#: Capture file names ``checkup --captures DIR`` reads: the workstation's
+#: names and the on-device ones ``scripts/lekiwi_commanded_capture.py`` and
+#: ``scripts/lekiwi_load_capture.py`` write on the Pi (``cmd_<joint>.json``,
+#: ``load_trace.json``). The first load trace present is used.
+_CAPTURE_GLOBS = ("commanded_*.json", "cmd_*.json")
+_LOAD_TRACES = ("aggregate_load_trace.json", "load_trace.json")
+
+
 def _run_checkup(args) -> int:
     """Run ``jaxterity checkup`` — captures → fit → gates → stored report card."""
     from pathlib import Path
@@ -312,15 +321,20 @@ def _run_checkup(args) -> int:
         print("checkup: pass --captures DIR (fit mode) or --plan-out FILE.")
         return 2
     cap_dir = Path(args.captures)
-    captures = sorted(cap_dir.glob("commanded_*.json"))
+    captures = sorted({p for pattern in _CAPTURE_GLOBS for p in cap_dir.glob(pattern)})
     if not captures:
-        print(f"checkup: no commanded_*.json captures found in {cap_dir}.")
+        print(
+            f"checkup: no commanded_*.json or cmd_*.json captures found in {cap_dir}."
+        )
         return 2
     calibration = args.calibration
     if calibration is None:
         default_cal = cap_dir / "calibration_final.json"
         calibration = str(default_cal) if default_cal.exists() else None
-    battery = cap_dir / "aggregate_load_trace.json"
+    battery = next(
+        (cap_dir / name for name in _LOAD_TRACES if (cap_dir / name).exists()),
+        cap_dir / _LOAD_TRACES[0],
+    )
 
     report = run_checkup(
         list(captures),

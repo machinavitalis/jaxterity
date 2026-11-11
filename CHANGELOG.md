@@ -10,6 +10,9 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   sets each joint's fitted damping and friction (`CheckupReport.fitted()`) and
   the fit's provenance; on the baseline it reproduces the report's
   `attestation_handle`.
+- **`jaxterity checkup --captures DIR` reads the on-device file names**:
+  `cmd_*.json` beside `commanded_*.json`, and `load_trace.json` beside
+  `aggregate_load_trace.json`.
 
 ## [1.3.0] - 2026-11-09
 

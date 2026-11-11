@@ -181,3 +181,35 @@ def test_apply_to_rebuilds_the_reports_calibrated_robot(report):
         assert float(model.dof_frictionloss[dof]) == j.friction
         assert float(bare.dof_damping[dof]) == 0.0 == float(bare.dof_frictionloss[dof])
 
+
+def test_cli_checkup_reads_the_on_device_file_names(tmp_path, capsys):
+    """The Pi writes ``cmd_<joint>.json`` and ``load_trace.json``; both are found."""
+    pi = tmp_path / "pi"
+    pi.mkdir()
+    for joint in _JOINTS:
+        (pi / f"cmd_{joint}.json").write_bytes(
+            (_DATA / f"commanded_{joint}.json").read_bytes()
+        )
+    (pi / "load_trace.json").write_bytes(
+        (_DATA / "aggregate_load_trace.json").read_bytes()
+    )
+    (pi / "calibration_final.json").write_bytes(_CALIB.read_bytes())
+    (pi / "val_pan.json").write_bytes(
+        (_DATA / "validation_shoulder_pan.json").read_bytes()
+    )
+    store = tmp_path / "store"
+    rc = cli_main(
+        [
+            "checkup",
+            "--captures",
+            str(pi),
+            "--serial",
+            "LK-PI-0001",
+            "--store",
+            str(store),
+        ]
+    )
+    assert rc == 0, capsys.readouterr().out
+    (stored,) = CheckupStore(store).runs("LK-PI-0001")
+    assert {j.joint for j in stored.joints} == set(_JOINTS)
+    assert stored.battery is not None
