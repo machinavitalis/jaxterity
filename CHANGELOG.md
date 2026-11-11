@@ -4,6 +4,13 @@ A snapshot of what Jaxterity implements today, grouped by area. For what is
 *not* yet done see [`KNOWN_GAPS.md`](KNOWN_GAPS.md); for the evidence behind
 each capability see [`CLAIMS.md`](CLAIMS.md).
 
+## [Unreleased]
+
+- **A checkup report binds its fit onto a robot**: `CheckupReport.apply_to(robot)`
+  sets each joint's fitted damping and friction (`CheckupReport.fitted()`) and
+  the fit's provenance; on the baseline it reproduces the report's
+  `attestation_handle`.
+
 ## [1.3.0] - 2026-11-09
 
 - **Support MuJoCo 4.0**: `mujoco` and the newly declared `mujoco-mjx` are both

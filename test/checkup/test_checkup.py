@@ -160,3 +160,24 @@ def test_cli_checkup_end_to_end(tmp_path, capsys):
     assert "LK-CLI-0001" in out and "score" in out
     assert (tmp_path / "LK-CLI-0001" / "run-0001.json").exists()
     assert (tmp_path / "LK-CLI-0001" / "report.html").exists()
+
+
+def test_apply_to_rebuilds_the_reports_calibrated_robot(report):
+    """The report's fit, bound onto the baseline, is the robot it attested."""
+    mujoco = pytest.importorskip("mujoco")
+    from jaxterity import zoo
+
+    baseline = zoo.load(report.robot)
+    calibrated = report.apply_to(baseline)
+    assert calibrated.attestation_handle == report.attestation_handle
+    assert baseline.attestation_handle != report.attestation_handle
+    fitted = report.fitted()
+    assert set(fitted) == {f"{j}.{c}" for j in _JOINTS for c in ("damping", "friction")}
+    model = mujoco.MjModel.from_xml_string(calibrated.to_mjcf())
+    bare = mujoco.MjModel.from_xml_string(baseline.to_mjcf())
+    for j in report.joints:
+        dof = int(model.jnt_dofadr[model.joint(j.joint).id])
+        assert float(model.dof_damping[dof]) == j.damping
+        assert float(model.dof_frictionloss[dof]) == j.friction
+        assert float(bare.dof_damping[dof]) == 0.0 == float(bare.dof_frictionloss[dof])
+

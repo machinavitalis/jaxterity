@@ -39,6 +39,7 @@ from ..calibrate import (
     load_commanded_capture,
 )
 from ..errors import CalibrationError
+from ..robot import Robot
 from .protocol import CaptureProtocol, capture_protocol
 from .stability import MULTISINE_KIND_V1, multisine_peak_to_peak
 
@@ -213,6 +214,50 @@ class CheckupReport:
     def passed(self) -> bool:
         """True when no gate failed (warns allowed)."""
         return all(g.ok for g in self.gates)
+
+    def fitted(self) -> dict[str, float]:
+        """The plant parameters the checkup identified, in the
+        :meth:`Robot.with_parameters` convention: ``"<joint>.damping"`` and
+        ``"<joint>.friction"`` for each channel that was fitted (a held channel
+        stays at the baseline and is absent). ``K_t`` and ``load_offset`` are
+        measurement calibrations of the duty proxy, not plant parameters, and
+        are not here."""
+        out: dict[str, float] = {}
+        for j in self.joints:
+            if j.damping is not None:
+                out[f"{j.joint}.damping"] = float(j.damping)
+            if j.friction is not None:
+                out[f"{j.joint}.friction"] = float(j.friction)
+        return out
+
+    def apply_to(self, robot: Robot) -> Robot:
+        """The calibrated robot this report describes, built on ``robot``.
+
+        Binds each joint's fitted damping and friction onto ``robot``
+        (:meth:`Robot.with_parameters`) and records each joint's fit as
+        :func:`~jaxterity.calibrate.identify_closed_loop` does, in the report's
+        joint order, so on the baseline the checkup ran against
+        (``zoo.load(report.robot)``) the result's ``attestation_handle`` is the
+        report's. Lower it with :meth:`Robot.to_mjcf` to step it in MuJoCo with
+        the unit's friction on its joints. The input robot is unchanged.
+
+        Raises
+        ------
+        JaxterityError
+            If a fitted joint is not a joint of ``robot``.
+        """
+        from ..calibrate.closed_loop import RECIPE_NAME, RECIPE_VERSION
+
+        fitted = self.fitted()
+        calibrated = robot
+        for j in self.joints:
+            mine: dict[str, object] = {
+                k: v for k, v in fitted.items() if k.partition(".")[0] == j.joint
+            }
+            calibrated = calibrated.with_parameters(mine).with_provenance(
+                (RECIPE_NAME, RECIPE_VERSION, j.telemetry_hash)
+            )
+        return calibrated
 
     def to_dict(self) -> dict[str, Any]:
         """Plain-JSON form (inverse of :meth:`from_dict`)."""

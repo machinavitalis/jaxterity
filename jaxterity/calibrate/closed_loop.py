@@ -79,6 +79,9 @@ _DEFAULT_EPS = 0.05
 _DEFAULT_FC = 6.0
 #: Fraction of the capture used to fit; the remainder is the held-out test split.
 _DEFAULT_TRAIN_FRAC = 0.7
+#: The provenance record :func:`identify_closed_loop` writes onto a robot it calibrates.
+RECIPE_NAME = "active.closed_loop"
+RECIPE_VERSION = "1.0"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -427,8 +430,8 @@ def identify_closed_loop(
         covariance=covariance or None,
         residuals=residuals,
         telemetry_hash=capture.source_hash,
-        recipe_name="active.closed_loop",
-        recipe_version="1.0",
+        recipe_name=RECIPE_NAME,
+        recipe_version=RECIPE_VERSION,
     )
 
 
