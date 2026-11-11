@@ -33,6 +33,14 @@ then step the physics 10 × 2 ms.
 ``command`` is the joystick: ``[v_x, v_y, ω_z]`` in m/s and rad/s (the policy
 was trained over roughly ±1.5 m/s forward, ±0.8 m/s lateral, ±2π rad/s yaw).
 
+The policy has no stand mode. Under a zero command it keeps stepping in place
+and creeps forward: ``rollout([0, 0, 0], 350)`` from ``knees_bent`` averages
+0.12 m/s over its last 5 s, and ``[-0.3, 0, 0]`` gives only -0.08 m/s, so
+small commands are not tracked. Holding the ``knees_bent`` targets without
+the policy does not stand either: the scene's ankle-roll gain is
+``kp = 2``, and stepped on C MuJoCo the body falls. A caller that must hold
+still closes a position loop around the command.
+
 This controller is the *task layer* for the runtime-demo work: the
 inverse-dynamics / sysid stack monitors the same rollouts it produces, and
 ``rollout(model=...)`` lets a caller run the identical controller on a
