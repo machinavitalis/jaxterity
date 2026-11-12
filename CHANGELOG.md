@@ -16,6 +16,17 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 - **The on-device capture scripts stamp each capture's UTC time**: a top-level
   `captured_utc` (RFC 3339) in `scripts/lekiwi_{commanded,load,thermal,wheel,backlash}_capture.py`.
 
+### Changed
+
+- **`identify_closed_loop` fits a joint's whole friction, whatever the robot
+  carries**: its `{joint}.damping` / `{joint}.friction` are total values, so
+  recalibrating a calibrated robot lands on the frictionless fit's values instead
+  of an increment over its calibration, and the held-out reduction is measured
+  against the robot's own friction. Fits from `zoo.load` and checkups are unchanged.
+- **`cross_trajectory_validation` counts a calibrated robot's friction once**: the
+  baseline is the frictionless model whatever the robot carries, and a channel the
+  fit held is scored at the robot's own value, as `SysidResult.apply_to` leaves it.
+
 ## [1.3.0] - 2026-11-09
 
 - **Support MuJoCo 4.0**: `mujoco` and the newly declared `mujoco-mjx` are both

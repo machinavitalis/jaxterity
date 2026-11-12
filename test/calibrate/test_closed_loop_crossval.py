@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import pathlib
 
+import numpy as np
 import pytest
 
 from jaxterity import zoo
@@ -27,6 +28,7 @@ from jaxterity.calibrate import (
     identify_closed_loop,
     load_commanded_capture,
 )
+from jaxterity.sysid import SysidResult
 
 _DATA = pathlib.Path(__file__).with_name("data") / "lekiwi"
 _CALIB = _DATA / "calibration_final.json"
@@ -83,3 +85,34 @@ def test_measurement_calibration_is_not_transferred(robot):
         robot, fit, _load("commanded_shoulder_pan.json", robot)
     )
     assert same["reduction"] > 0.0
+
+
+def test_cross_validation_counts_a_calibrated_robots_friction_once(robot):
+    # Scoring a fit against the robot it was applied to gives the same report as
+    # scoring it against the frictionless robot: the robot's own friction is not
+    # added on top of the fit's.
+    fit = identify_closed_loop(robot, _load("commanded_shoulder_pan.json", robot))
+    val = _load("validation_shoulder_pan.json", robot)
+    on_frictionless = cross_trajectory_validation(robot, fit, val)
+    on_calibrated = cross_trajectory_validation(fit.apply_to(robot), fit, val)
+    assert on_calibrated == pytest.approx(on_frictionless, rel=1e-9)
+
+
+def test_cross_validation_keeps_the_robots_value_for_a_held_channel(robot):
+    # A channel the fit held is left at the robot's own value by apply_to, so the
+    # cross-validation scores that value for it, as if the fit had carried it.
+    full = identify_closed_loop(robot, _load("commanded_shoulder_pan.json", robot))
+    damping = float(full.fitted["shoulder_pan.damping"])
+    friction = float(full.fitted["shoulder_pan.friction"])
+    held = SysidResult(fitted={"shoulder_pan.damping": np.asarray(damping)})
+    carrying = robot.with_parameters({"shoulder_pan.friction": friction})
+    val = _load("validation_shoulder_pan.json", robot)
+    both = SysidResult(
+        fitted={
+            "shoulder_pan.damping": np.asarray(damping),
+            "shoulder_pan.friction": np.asarray(friction),
+        }
+    )
+    assert cross_trajectory_validation(carrying, held, val) == pytest.approx(
+        cross_trajectory_validation(robot, both, val), rel=1e-9
+    )

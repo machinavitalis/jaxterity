@@ -29,16 +29,20 @@ holding-load deadband / gravity baseline). Because the equation is **linear** in
 robust to the sensor noise that swamps a forward q''-residual fit (double-
 differencing quantized encoder ticks). Derivatives are low-pass filtered below the
 multisine band; ``tau_rb`` carries the inertial term, so reflected inertia is not a
-separate (collinear) regressor.
+separate (collinear) regressor. ``tau_rb`` leaves out the model's own joint damping
+and friction loss (``mj_inverse`` would fold them in), so ``b`` and ``tau_c`` are the
+joint's whole friction: a robot that is already calibrated is fitted to the same
+values as the frictionless one, not to what is left on top of its calibration.
 
 WHAT IS IDENTIFIABLE (declared honestly, per CONTEXT invariant 4).  Viscous damping
 ``b`` is the dominant identifiable channel (the duty load tracks velocity strongly).
 Coulomb friction ``tau_c`` has a near-zero gradient and is reported but typically
-small; it is *held* (left at the prior) when its fit is not positive. ``K_t``/``c0``
-are measurement-side calibrations of the duty proxy, not plant parameters, and are
-returned in :attr:`SysidResult.residuals`, not bound onto the robot. The fit quality
-is reported as the held-out torque-prediction error reduction versus the incoming
-(URDF/datasheet) model — the number the validation check uses.
+small; it is *held* (left at the robot's own value) when its fit is not positive.
+``K_t``/``c0`` are measurement-side calibrations of the duty proxy, not plant
+parameters, and are returned in :attr:`SysidResult.residuals`, not bound onto the
+robot. The fit quality is reported as the held-out torque-prediction error
+reduction versus the incoming model (the URDF/datasheet model, or the robot's
+calibration if it has one) — the number the validation check uses.
 
 SUPPORTED ROUTE.  The Pi has the servo bus but not JAX/MJX, so the capture is a
 split handoff: ``scripts/lekiwi_commanded_capture.py`` runs on the LeKiwi and writes
@@ -274,18 +278,25 @@ def _filtered_derivatives(
 
 def _rigid_body_torque(
     robot: Robot, capture: CommandedCapture, qd: np.ndarray, qdd: np.ndarray
-) -> np.ndarray:
+) -> tuple[np.ndarray, float, float]:
     """Per-sample rigid-body joint torque on the excited DOF via MJX inverse dynamics.
 
     One ``mujoco.mj_inverse`` per sample over the full measured pose (only the
     excited joint moves). Returns ``tau_rb`` (M q'' + C q' + g) on the excited DOF
-    with the model's *current* friction/damping — the incoming-model baseline.
+    **without** the model's joint damping and friction loss, which ``mj_inverse``
+    would otherwise fold in, so a fit against it identifies the joint's whole
+    friction rather than what is left on top of the model's. Also returns the
+    model's own damping (N·m·s/rad) and friction loss (N·m) on that DOF: the
+    incoming model's friction, for baselines.
     """
     import mujoco
 
     mj = mujoco.MjModel.from_xml_string(robot.to_mjcf())
-    data = mujoco.MjData(mj)
     j = int(mj.joint(capture.joint).dofadr[0])
+    damping, friction = float(mj.dof_damping[j]), float(mj.dof_frictionloss[j])
+    mj.dof_damping[:] = 0.0
+    mj.dof_frictionloss[:] = 0.0
+    data = mujoco.MjData(mj)
     dofadr = {n: int(mj.joint(n).dofadr[0]) for n in capture.dof_names}
     qpos0 = np.zeros(mj.nq)
     for n, val in zip(capture.dof_names, capture.pose_rad):
@@ -300,7 +311,7 @@ def _rigid_body_torque(
         data.qacc[j] = qdd[i]
         mujoco.mj_inverse(mj, data)
         tau_rb[i] = data.qfrc_inverse[j]
-    return tau_rb
+    return tau_rb, damping, friction
 
 
 def identify_closed_loop(
@@ -315,14 +326,16 @@ def identify_closed_loop(
 
     Runs the inverse-dynamics equation-error fit (module docstring): low-pass the
     excited joint's position to get ``q'``/``q''``, compute the rigid-body torque
-    ``tau_rb`` per sample with MJX inverse dynamics over the full pose, and solve the
-    **linear** least squares
+    ``tau_rb`` per sample with MJX inverse dynamics over the full pose (without the
+    robot's own joint damping and friction loss), and solve the **linear** least
+    squares
 
         ``tau_rb = K_t * load_proxy + c0 - b * q' - tau_c * tanh(q'/eps)``
 
     for ``[K_t, c0, b, tau_c]`` on the first ``train_frac`` of the capture. Viscous
-    damping ``b`` and Coulomb ``tau_c`` are bound onto the robot (clamped to >= 0;
-    a non-positive raw fit is *held* at the prior and flagged in
+    damping ``b`` and Coulomb ``tau_c`` are the joint's whole friction, not an
+    increment over the robot's, and are bound onto the robot (clamped to >= 0; a
+    non-positive raw fit is *held*, left at the robot's own value, and flagged in
     :attr:`SysidResult.residuals`). ``K_t``/``c0`` are measurement calibrations and
     are reported, not bound. Fit quality is the held-out torque-prediction error
     reduction versus the incoming model — the validation metric.
@@ -330,8 +343,10 @@ def identify_closed_loop(
     Args
     ----
     robot : Robot
-        The robot to identify (the incoming/URDF model; its current
-        friction/damping is the baseline the held-out reduction is measured against).
+        The robot to identify: frictionless (``zoo.load``) or already calibrated.
+        Its rigid-body model sets the torque the fit subtracts; its current
+        friction/damping does not enter the fit, only the baseline the held-out
+        reduction is measured against.
     capture : CommandedCapture
         Parsed commanded-excitation telemetry (:func:`load_commanded_capture`).
     fc : float
@@ -344,8 +359,9 @@ def identify_closed_loop(
     Returns
     -------
     SysidResult
-        ``fitted`` = identified ``{joint}.damping`` / ``{joint}.friction`` (only the
-        channels that came out positive); ``covariance`` from the LS standard errors
+        ``fitted`` = identified ``{joint}.damping`` / ``{joint}.friction``, the
+        joint's total values (only the channels that came out positive);
+        ``covariance`` from the LS standard errors
         (readable via :meth:`SysidResult.interval`); ``residuals`` carrying
         the held-out RMS baseline/fitted, the reduction fraction, ``K_t``, ``c0``,
         and which channels were held.
@@ -362,7 +378,7 @@ def identify_closed_loop(
             "fit and hold out a test split."
         )
     qd, qdd = _filtered_derivatives(capture, fc)
-    tau_rb = _rigid_body_torque(robot, capture, qd, qdd)
+    tau_rb, b0, tau_c0 = _rigid_body_torque(robot, capture, qd, qdd)
     load_proxy = capture.load_proxy
 
     ntr = max(10, int(train_frac * n))
@@ -391,12 +407,14 @@ def identify_closed_loop(
     xtx_inv = np.linalg.pinv(design[tr].T @ design[tr])
     var = sigma2 * np.diag(xtx_inv)  # [K_t, c0, b, tau_c]
 
-    # Held-out fit-quality vs the incoming model (baseline: load+offset only, i.e.
-    # the robot's current friction — no per-unit viscous/Coulomb identified).
+    # Held-out fit-quality vs the incoming model (baseline: load+offset only on top
+    # of the robot's current friction — no per-unit viscous/Coulomb identified;
+    # for a frictionless robot, the frictionless model).
+    tau_in = tau_rb + b0 * qd + tau_c0 * np.tanh(qd / eps)
     base = np.column_stack([load_proxy, np.ones(n)])
-    base_coef, *_ = np.linalg.lstsq(base[tr], tau_rb[tr], rcond=None)
+    base_coef, *_ = np.linalg.lstsq(base[tr], tau_in[tr], rcond=None)
     rms = lambda a: float(np.sqrt(np.mean(np.square(a))))  # noqa: E731
-    rms_base = rms((tau_rb - base @ base_coef)[te])
+    rms_base = rms((tau_in - base @ base_coef)[te])
     rms_fit = rms((tau_rb - design @ coef)[te])
     reduction = 1.0 - rms_fit / rms_base if rms_base > 0 else 0.0
 
@@ -461,7 +479,10 @@ def cross_trajectory_validation(
     Args
     ----
     robot : Robot
-        The incoming (frictionless/URDF) model — the baseline.
+        The robot whose rigid-body model gives the torque. Its own friction is
+        not counted: the baseline is the frictionless model. A channel the fit
+        held is scored at the robot's own value, as ``fit.apply_to(robot)``
+        leaves it.
     fit : SysidResult
         A fit from :func:`identify_closed_loop` (its ``{joint}.damping`` /
         ``{joint}.friction`` are the transferred plant parameters).
@@ -478,10 +499,11 @@ def cross_trajectory_validation(
         ``reduction`` fraction (> 0 ⇒ the plant fit generalizes to new motion).
     """
     joint = validation.joint
-    b = float(fit.fitted.get(f"{joint}.damping", 0.0))
-    tau_c = float(fit.fitted.get(f"{joint}.friction", 0.0))
     qd, qdd = _filtered_derivatives(validation, fc)
-    tau_rb = _rigid_body_torque(robot, validation, qd, qdd)
+    tau_rb, b0, tau_c0 = _rigid_body_torque(robot, validation, qd, qdd)
+    # A channel the fit held keeps the robot's own value, as apply_to leaves it.
+    b = float(fit.fitted.get(f"{joint}.damping", b0))
+    tau_c = float(fit.fitted.get(f"{joint}.friction", tau_c0))
     friction = b * qd + tau_c * np.tanh(qd / eps)  # transferred plant torque
 
     design = np.column_stack([validation.load_proxy, np.ones(len(qd))])

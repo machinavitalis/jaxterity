@@ -79,6 +79,55 @@ def test_real_capture_fit_beats_baseline(
     assert float(j.damping) > 0.0  # baseline was frictionless
 
 
+def test_fit_on_a_robot_with_damping_returns_the_total_not_the_increment(robot):
+    # The incoming model's own damping is not part of the rigid-body torque the
+    # fit subtracts: a robot that already carries 0.2 is fitted (and bound) to
+    # the unit's damping, not to the 0.215 left over on top of the 0.2.
+    damped = robot.with_parameters({"shoulder_pan.damping": 0.2})
+    cap = load_commanded_capture(
+        _DATA / "commanded_shoulder_pan.json", damped, calibration=_CALIB
+    )
+    bound = identify_closed_loop(damped, cap).apply_to(damped)
+    assert float(bound.joint_map["shoulder_pan"].damping) == pytest.approx(
+        0.4150, abs=2e-3
+    )
+
+
+_ARM_JOINTS = (
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll",
+    "gripper",
+)
+
+
+@pytest.mark.parametrize("joint", _ARM_JOINTS)
+def test_recalibrating_a_calibrated_robot_lands_on_the_same_values(robot, joint):
+    # Calibrate the frictionless robot, then calibrate the result again from the
+    # same capture: the second fit keeps the first's values (within the fit's
+    # own standard error) instead of erasing them with a near-zero increment.
+    cap = load_commanded_capture(
+        _DATA / f"commanded_{joint}.json", robot, calibration=_CALIB
+    )
+    first = identify_closed_loop(robot, cap)
+    once = first.apply_to(robot)
+    second = identify_closed_loop(once, cap)
+    twice = second.apply_to(once)
+    se = first.std_error()
+    assert se is not None
+    for field in ("damping", "friction"):
+        key = f"{joint}.{field}"
+        assert key in first.fitted
+        assert float(getattr(twice.joint_map[joint], field)) == pytest.approx(
+            float(first.fitted[key]), abs=se[key]
+        )
+    # Held out against the incoming model, which is already this fit, the second
+    # fit has nothing left to explain.
+    assert second.residuals["held_out_reduction"] == pytest.approx(0.0, abs=1e-9)
+
+
 def test_fit_is_deterministic(robot):
     # Equation-error fit (FFT filter + mj_inverse + lstsq) is fully deterministic:
     # the same committed telemetry reproduces the same fit bit-for-bit.
