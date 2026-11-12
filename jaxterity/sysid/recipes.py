@@ -50,6 +50,10 @@ from .result import SysidResult
 #: rank-deficient (the excitation does not separate the parameters). 1e6 ≈ six
 #: orders of magnitude between the strongest and weakest identified direction.
 _DEFAULT_COND_MAX = 1e6
+#: A null-space coefficient below this, relative to the direction's leading
+#: parameter (in the column-normalized Jacobian), is SVD rounding residue: about
+#: sqrt(machine epsilon), the usual floor below which a component is numerically zero.
+_NULL_COEF_FLOOR = float(np.sqrt(np.finfo(float).eps))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -74,10 +78,24 @@ class IdentifiabilityReport:
     identifiable : bool
         True iff full column rank **and** ``condition_number <= cond_max``.
     weak_params : tuple[str, ...]
-        Parameters the excitation constrains only weakly (largest marginal
-        variance), even when the fit is nominally full-rank.
+        When rank-deficient: the parameters that carry the null space (those in
+        any :attr:`null_space` direction), which the data cannot pin down. When
+        full rank: the parameters the excitation constrains only weakly (largest
+        marginal variance), even though the fit is nominally well-posed. In
+        column order.
     cond_max : float
         The conditioning ceiling this report was judged against.
+    null_space : tuple[tuple[tuple[str, float], ...], ...]
+        One entry per unidentified direction (``len(names) - rank`` of them,
+        empty when full rank): the ``(name, coefficient)`` pairs of a
+        parameter step ``d`` with ``J @ d == 0``, i.e. a change the data cannot
+        see. Coefficients are in each parameter's own units, scaled so the
+        first (leading) parameter's is 1; parameters with no part in the
+        direction are left out. The directions are a basis of the Jacobian's
+        null space (from its SVD) in reduced form: each has its own leading
+        parameter, absent from the others, so a parameter the data never moves
+        is a direction on its own. ``(("a", 1.0), ("b", -1.0))`` reads "only
+        ``a + b`` is determined".
     """
 
     names: tuple[str, ...]
@@ -87,6 +105,7 @@ class IdentifiabilityReport:
     identifiable: bool
     weak_params: tuple[str, ...]
     cond_max: float
+    null_space: tuple[tuple[tuple[str, float], ...], ...] = ()
 
     def raise_if_unidentifiable(self, context: str) -> None:
         """Raise :class:`CalibrationError` if the excitation is not identifiable.
@@ -100,20 +119,64 @@ class IdentifiabilityReport:
         ------
         CalibrationError
             If ``not self.identifiable`` — names the rank deficit / condition
-            number and the weak parameters, and suggests a richer excitation.
+            number, the weak parameters and the directions the data cannot see,
+            and suggests a richer excitation.
         """
         if self.identifiable:
             return
         deficit = len(self.names) - self.rank
+        unseen = "; ".join(
+            " ".join(f"{c:+.3g}*{n}" for n, c in direction)
+            for direction in self.null_space
+        )
         raise CalibrationError(
             f"{context}: the excitation is not identifiable — rank {self.rank} of "
             f"{len(self.names)} parameters (deficit {deficit}), condition number "
             f"{self.condition_number:.3g} > {self.cond_max:.3g}. Weakly/under-"
-            f"constrained: {', '.join(self.weak_params) or '(rank-deficient)'}. "
-            "Fix: use a richer excitation (wider frequency sweep / zero crossings "
+            f"constrained: {', '.join(self.weak_params) or '(none named)'}. "
+            + (f"Parameter steps the data cannot see: {unseen}. " if unseen else "")
+            + "Fix: use a richer excitation (wider frequency sweep / zero crossings "
             "/ longer horizon) that moves every parameter, or hold the "
             "unidentifiable parameters fixed."
         )
+
+
+def _null_space_directions(
+    vt: np.ndarray, rank: int, col_norm: np.ndarray, names: tuple[str, ...]
+) -> tuple[tuple[tuple[str, float], ...], ...]:
+    """The SVD null space of a column-normalized Jacobian, as readable directions.
+
+    ``vt`` is the full ``(n, n)`` right-singular matrix of the normalized Jacobian,
+    and ``col_norm`` its column scales; the rows of ``vt`` past ``rank``
+    span the null space, in an arbitrary rotation (two parameters the data never
+    moves come back mixed). Gauss-Jordan elimination with pivoting on the largest
+    coefficient turns that basis into reduced form: each direction gets its own
+    leading parameter, with coefficient 1, and 0 in every other direction. The
+    coefficients are then mapped from the normalized columns to each parameter's
+    own units (``d_i = v_i / ‖J[:, i]‖``) and rescaled so the leading one is 1.
+    """
+    basis = vt[rank:].T.copy()  # (n_params, deficit), columns span the null space
+    pivots: list[int] = []
+    for k in range(basis.shape[1]):
+        mag = np.abs(basis[:, k])
+        mag[pivots] = -1.0
+        # The earliest parameter among the (near-)largest, for a stable choice.
+        lead = int(np.flatnonzero(mag >= mag.max() * (1.0 - 1e-9))[0])
+        basis[:, k] /= basis[lead, k]
+        for other in range(basis.shape[1]):
+            if other != k:
+                basis[:, other] -= basis[lead, other] * basis[:, k]
+        pivots.append(lead)
+    directions = []
+    for k in sorted(range(len(pivots)), key=lambda k: pivots[k]):
+        lead = pivots[k]
+        terms = [(names[lead], 1.0)]
+        for i in range(len(names)):
+            if i != lead and abs(basis[i, k]) > _NULL_COEF_FLOOR:
+                own_units = basis[i, k] * col_norm[lead] / col_norm[i]
+                terms.append((names[i], float(own_units)))
+        directions.append(tuple(terms))
+    return tuple(directions)
 
 
 def identifiability_from_jacobian(
@@ -127,8 +190,11 @@ def identifiability_from_jacobian(
     """Identifiability report from a residual/output sensitivity Jacobian.
 
     Column-normalizes ``J`` (so the conditioning reflects *relative* parameter
-    sensitivity, not unit scale), takes its SVD for rank + condition number, and
-    flags parameters whose marginal variance (the diagonal of
+    sensitivity, not unit scale) and takes its SVD for rank + condition number.
+    When ``J`` is rank-deficient, the condition number is ``inf`` and the report
+    names the parameters that carry the null space, with the directions the data
+    cannot see (:attr:`IdentifiabilityReport.null_space`). When it has full
+    rank, it flags parameters whose marginal variance (the diagonal of
     ``(JᵀJ)⁻¹`` on the normalized Jacobian) exceeds ``weak_var_ratio`` × the
     smallest — the ones the excitation barely moves.
 
@@ -171,11 +237,24 @@ def identifiability_from_jacobian(
         else max(jn.shape) * np.finfo(float).eps * sv_max
     )
     rank = int(np.sum(sv > tol))
+    full_rank = rank == jn.shape[1]
     sv_min = float(sv[rank - 1]) if rank > 0 else 0.0
-    condition_number = float(sv_max / sv_min) if sv_min > 0 else float("inf")
-    # Marginal variance of each (normalized) parameter — large ⟹ weakly excited.
+    condition_number = (
+        float(sv_max / sv_min) if full_rank and sv_min > 0 else float("inf")
+    )
+    null_space: tuple[tuple[tuple[str, float], ...], ...] = ()
     weak: tuple[str, ...] = ()
-    if rank == jn.shape[1] and jn.shape[1] > 0:
+    if not full_rank:
+        # A wide J (fewer rows than parameters) needs the full V for its null
+        # space; a tall one has all of V already, without an (n_obs, n_obs) U.
+        vt = np.linalg.svd(jn, full_matrices=jn.shape[0] < jn.shape[1])[2]
+        null_space = _null_space_directions(vt, rank, col_norm, tuple(names))
+        # The parameters in a direction the data cannot see.
+        named = {n for direction in null_space for n, _ in direction}
+        weak = tuple(n for n in names if n in named)
+    # Full rank: marginal variance of each (normalized) parameter — large ⟹
+    # weakly excited.
+    if full_rank and jn.shape[1] > 0:
         var = np.diag(np.linalg.pinv(jn.T @ jn))
         ref = float(np.min(var))
         if ref > 0:
@@ -191,6 +270,7 @@ def identifiability_from_jacobian(
         identifiable=identifiable,
         weak_params=weak,
         cond_max=cond_max,
+        null_space=null_space,
     )
 
 

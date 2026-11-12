@@ -26,6 +26,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 - **`cross_trajectory_validation` counts a calibrated robot's friction once**: the
   baseline is the frictionless model whatever the robot carries, and a channel the
   fit held is scored at the robot's own value, as `SysidResult.apply_to` leaves it.
+- **A rank-deficient `IdentifiabilityReport` names what the data cannot pin down**:
+  `condition_number` is `inf`, `weak_params` lists the parameters in the null
+  space, the new `null_space` field gives each unseen direction as
+  `(name, coefficient)` pairs, and `raise_if_unidentifiable` names them. Full-rank
+  reports are unchanged.
 
 ## [1.3.0] - 2026-11-09
 

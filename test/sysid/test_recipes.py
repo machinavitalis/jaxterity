@@ -51,6 +51,75 @@ def test_identifiability_rank_deficient_is_not_identifiable():
         rep.raise_if_unidentifiable("test")
 
 
+#: The first two columns are identical: the data fixes ``a + b``, not ``a`` or ``b``.
+_TWIN_COLUMNS = np.array(
+    [[1.0, 1.0, 0.0], [2.0, 2.0, 1.0], [3.0, 3.0, 0.5], [4.0, 4.0, 2.0]]
+)
+
+
+def test_rank_deficient_report_names_the_parameters_in_its_null_space():
+    rep = identifiability_from_jacobian(_TWIN_COLUMNS, ("a", "b", "c"))
+    assert rep.rank == 2 and not rep.identifiable
+    assert rep.weak_params == ("a", "b")
+    # One null direction, a - b: moving a up and b down by the same amount
+    # leaves the output unchanged.
+    assert len(rep.null_space) == 1
+    direction = dict(rep.null_space[0])
+    assert set(direction) == {"a", "b"}
+    assert direction["a"] == pytest.approx(1.0)
+    assert direction["b"] == pytest.approx(-1.0)
+
+
+def test_rank_deficient_report_has_an_infinite_condition_number():
+    rep = identifiability_from_jacobian(_TWIN_COLUMNS, ("a", "b", "c"))
+    assert np.isinf(rep.condition_number)
+
+
+def test_null_space_directions_are_one_per_unidentified_parameter():
+    # Two parameters the data never moves (zero columns, as a Coulomb friction
+    # under forward mode) and a duplicated pair: each zero column is its own
+    # direction, not mixed with the other by an arbitrary SVD rotation, and the
+    # pair is one direction. Column scales differ, so the coefficients are in
+    # each parameter's own units: 2 * d(a) = -d(b) leaves J @ d at zero.
+    rng = np.random.default_rng(0)
+    base = rng.normal(size=(12, 2))
+    jac = np.column_stack(
+        [base[:, 0], np.zeros(12), 0.5 * base[:, 0], np.zeros(12), base[:, 1]]
+    )
+    names = ("a", "z1", "b", "z2", "e")
+    rep = identifiability_from_jacobian(jac, names)
+    assert rep.rank == 2
+    assert rep.weak_params == ("a", "z1", "b", "z2")
+    directions = [dict(d) for d in rep.null_space]
+    assert len(directions) == 3
+    assert {"z1": 1.0} in directions
+    assert {"z2": 1.0} in directions
+    pair = next(d for d in directions if "a" in d)
+    assert set(pair) == {"a", "b"}
+    assert pair["a"] == pytest.approx(1.0)
+    assert pair["b"] == pytest.approx(-2.0)
+    for d in rep.null_space:
+        step = np.array([dict(d).get(n, 0.0) for n in names])
+        assert np.allclose(jac @ step, 0.0, atol=1e-12)
+
+
+def test_unidentifiable_error_names_the_null_space_parameters():
+    names = ("joint.damping", "joint.armature", "joint.friction")
+    rep = identifiability_from_jacobian(_TWIN_COLUMNS, names)
+    with pytest.raises(CalibrationError) as err:
+        rep.raise_if_unidentifiable("probe")
+    message = str(err.value)
+    assert "joint.damping" in message and "joint.armature" in message
+    assert "(rank-deficient)" not in message
+
+
+def test_full_rank_report_has_no_null_space():
+    jac = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 1.0]])
+    rep = identifiability_from_jacobian(jac, ("a", "b", "c"))
+    assert rep.null_space == ()
+    assert np.isfinite(rep.condition_number)
+
+
 def test_identifiability_name_mismatch_raises():
     with pytest.raises(CalibrationError, match="parameter columns"):
         identifiability_from_jacobian(np.zeros((4, 3)), ("a", "b"))
