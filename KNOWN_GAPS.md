@@ -384,7 +384,31 @@ Each entry has the same shape:
   scripts consume it (`--plan`), refusing entries the plan marks infeasible.
   The recorded poses of the real 2026-07-28 tip-over session are the
   committed regression fixture.
+- **What works (a unit's whole life)**: each plan entry carries its predicted
+  95 % interval widths at a stated noise level; `run_checkup` takes the user's
+  pass line (`requirement=`) and scores separately captured trajectories
+  (`validation=`) on the card; a report builds the unit's twin (`twin()`) and
+  names the unit (`unit_handle`, over serial, robot and battery fit); a
+  recalibration keeps the previous value of what it could not identify
+  (`apply_to(previous=)`), `compare_fits` reviews two fits on one held-out
+  window, and `zoo.recalibrate` keeps the fit it replaces under its handle;
+  `twin.twin_staleness` says which parameters moved since a verdict;
+  `CheckupStore.alerts` flags drift past a threshold with the method and pose
+  changes for that pair. Walked through in `SKILL.md` and
+  `examples/unit_life_so101.py`.
 - **What doesn't**:
+  - **Predicted interval widths do not predict bias.** Where the torque noise
+    is large against a joint's torque signal (the yaw joint in a tucked pose, a
+    light wrist), the noise in the logged load biases the closed-loop fit toward
+    zero friction and its spread falls below the predicted width. The default
+    noise levels are one unit's measured fit residuals.
+  - **A fit with a Gaussian prior has been checked on simulated units only**
+    (`identify_closed_loop(..., prior=)`): no prior from real units' fits has
+    been tried, so nothing says one describes real units.
+  - **Drift alerts compare each run with the first**, against a relative
+    threshold; there is no trend test, and pose attribution covers damping only.
+  - **The unit's twin keeps representative thermal parameters** and the
+    battery's torque-to-current gain; the checkup measures neither.
   - **The base profile is representative, not measured.** `LEKIWI_BASE`
     declares plausible support-polygon/mass/mount values and a 20 mm margin
     floor calibrated against the one observed tip-over; wheel-roller

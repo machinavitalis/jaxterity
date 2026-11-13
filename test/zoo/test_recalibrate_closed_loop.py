@@ -82,3 +82,51 @@ def test_recalibrate_unknown_recipe_raises():
     cap = load_commanded_capture(_DATA / _CAPTURES[0], robot, calibration=_CALIB)
     with pytest.raises(Exception, match="unknown recipe"):
         zoo.recalibrate("so100", cap, recipe="nope", write=False)
+
+
+def test_recalibrate_keeps_the_replaced_fit_under_its_handle(tmp_path):
+    """Run on a copy of the zoo's directory: the checkout's fit is never touched."""
+    import shutil
+
+    package = pathlib.Path(zoo.so100.__file__).parent
+    committed = (package / "calibrated.json").read_bytes()
+    home = tmp_path / "so100"
+    shutil.copytree(package, home)
+    robot = zoo.load("so100")
+    caps = [
+        load_commanded_capture(_DATA / f, robot, calibration=_CALIB)
+        for f in _CAPTURES[:2]
+    ]
+    standing = zoo.calibrated("so100").attestation_handle
+
+    new, payload = zoo.recalibrate("so100", caps, recipe="closed_loop", directory=home)
+
+    # both handles come back: the fit it replaced, and the new one
+    assert payload["replaces"] == standing
+    assert payload["attestation_handle"] == new.attestation_handle != standing
+    # the replaced fit is kept beside the new one, unchanged, under its handle
+    assert (home / "calibrations" / f"{standing}.json").read_bytes() == committed
+    assert json.loads((home / "calibrated.json").read_text()) == payload
+    assert (package / "calibrated.json").read_bytes() == committed
+
+    # a second recalibration keeps the first one in turn
+    again, second = zoo.recalibrate(
+        "so100", caps[:1], recipe="closed_loop", directory=home
+    )
+    assert second["replaces"] == new.attestation_handle
+    kept = json.loads(
+        (home / "calibrations" / f"{new.attestation_handle}.json").read_text()
+    )
+    assert kept == payload
+    assert sorted(p.stem for p in (home / "calibrations").iterdir()) == sorted(
+        [standing, new.attestation_handle]
+    )
+    assert (package / "calibrated.json").read_bytes() == committed
+
+
+def test_recalibrate_dry_run_names_the_fit_it_would_replace(tmp_path):
+    robot = zoo.load("so100")
+    cap = load_commanded_capture(_DATA / _CAPTURES[0], robot, calibration=_CALIB)
+    new, payload = zoo.recalibrate("so100", cap, recipe="closed_loop", write=False)
+    assert payload["replaces"] == zoo.calibrated("so100").attestation_handle
+    assert payload["attestation_handle"] == new.attestation_handle

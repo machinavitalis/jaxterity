@@ -15,9 +15,82 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   `aggregate_load_trace.json`.
 - **The on-device capture scripts stamp each capture's UTC time**: a top-level
   `captured_utc` (RFC 3339) in `scripts/lekiwi_{commanded,load,thermal,wheel,backlash}_capture.py`.
+- **A stored checkup report scores on a new capture**:
+  `cross_trajectory_validation(robot, report, capture)` takes a `CheckupReport` as
+  well as a `SysidResult`, and gives the same numbers for the same fit;
+  `calibrate.plant_parameters(fit)` reads either.
+- **A recalibration keeps what it could not identify**:
+  `CheckupReport.unidentified()` lists the held channels, and
+  `report.apply_to(robot, previous=old_report)` keeps the previous report's value
+  for each of them, recorded on the robot as carried forward
+  (`checkup.carried_forward(robot)`).
+- **A checkup report names the unit**: `CheckupReport.unit_handle` digests the
+  serial, the calibrated robot's handle and the battery fit (`unit_document()`),
+  so two serials give two handles; old reports get one too.
+- **`zoo.recalibrate` keeps the fit it replaces**: the previous `calibrated.json`
+  is copied unchanged to `calibrations/<handle>.json` beside the new one, the
+  payload carries both handles (`attestation_handle`, `replaces`), and the new
+  `directory=` argument recalibrates a copy instead of the package.
+- **A log compared with a model names when they part**: `parity_report` takes
+  the log's `time`, the model's own `sim_time` (resampled onto the log), a band
+  per signal (`bands`) and a `dwell`; the report gives `first_exceedance` per
+  signal, `within_band()` and `parted_at`.
+- **The capture loader keeps the servo's speed channel**:
+  `CommandedCapture.qd_measured` (rad/s) when the capture has `speed_raw`.
+- **Two fits scored on the same held-out window**:
+  `calibrate.compare_fits(robot, {"old": report, "new": fit}, capture)` returns a
+  `FitComparison` (each fit's error per joint, the window, the best fit per
+  joint, `improvement(new, old)`); `calibrate.held_out_window(capture, 0.3)` is
+  the tail a fit did not see.
+- **A checkup report builds the unit's twin**: `CheckupReport.twin()` binds the
+  fit, the battery fit and the serial into a `Twin` in one call (thermal
+  parameters stay the representative defaults).
+- **Whether a verdict is still current, and what moved**:
+  `twin.twin_staleness(verdict_or_handle, current, history=..., rtol=...)` finds
+  the twin a verdict was made on and returns a `TwinStaleness`: the parameters
+  that changed, those that moved beyond the tolerance, and the identity changes,
+  so a refit that moves nothing reads as "identity changed, nothing moved".
+- **The user's pass line and a second capture on the checkup card**:
+  `run_checkup(..., requirement=0.2)` (or per joint) fails a joint whose held-out
+  reduction is below it, and `validation=[...]` scores each separately captured
+  trajectory with its joint's fit (`JointCheckup.validation`, a
+  `"second-capture"` gate).
+- **Drift alerts that know a pose from wear**: `CheckupStore.alerts(serial,
+  threshold)` returns a `DriftAlert` per parameter series at the first checkup
+  past a relative threshold (one for all, per series or per channel), with the
+  protocol differences for that pair, `pose_changed`, and the pose attribution
+  (`explained_by_pose`). `pose_attribution(serial, calibration=...)` attributes
+  cards recorded without a pose feature from their pinned held pose.
+- **Checkup cards record the held pose**: `JointCheckup.pose_rad`, rad by joint.
+- **A capture plan predicts each capture's interval widths**: every joint entry
+  carries `predicted_half_width` (95 %, damping and friction) at `noise_nm`, by
+  default the reference unit's measured fit residual per joint
+  (`checkup.REFERENCE_TORQUE_NOISE_NM`); `checkup.predicted_half_width` computes
+  one. Checked against simulated fits within a factor 1.5 where the fit is
+  unbiased; where noise swamps a joint's torque signal the fit is biased low and
+  the width is an upper bound on its spread.
+- **Simulated commanded captures**: `calibrate.simulate_commanded_capture(robot,
+  joint, ...)` gives the capture a simulated unit would log, at a stated torque
+  noise, for fit-spread and fleet studies.
+- **Gravity torque and inverse dynamics on a robot**: `Robot.gravity_torque(q)`
+  and `Robot.inverse_dynamics(q, qd, qdd)` (batched or not) give the rigid-body
+  torques with the robot's current parameters; joint friction loss and limit
+  forces are not included, so they hold inside the joint limits.
+  `Robot.mjx_model()` is the public route to the `jaxterity.wbc` model.
+- **A closed-loop fit with a Gaussian prior**: `identify_closed_loop(...,
+  prior=)` takes a `calibrate.GaussianPrior` (keys, mean, covariance) on the
+  joint's damping and friction and returns their Gaussian posterior given the
+  capture; `GaussianPrior.marginal(keys)` reads the named parameters.
+- **A unit's life, documented**: a `SKILL.md` section walks one unit from the
+  capture plan to a drift alert on the committed captures, and
+  `examples/unit_life_so101.py` does it end to end.
 
 ### Changed
 
+- **Checkup reports are schema `jaxterity-checkup-v4`**: new per-joint
+  `requirement`, `validation` and `pose_rad` fields, and `unit_handle` and
+  `unidentified` in the JSON. v3, v2 and v1 reports still load, with the new
+  fields empty.
 - **`identify_closed_loop` fits a joint's whole friction, whatever the robot
   carries**: its `{joint}.damping` / `{joint}.friction` are total values, so
   recalibrating a calibrated robot lands on the frictionless fit's values instead

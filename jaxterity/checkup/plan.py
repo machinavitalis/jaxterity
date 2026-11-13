@@ -33,12 +33,17 @@ from __future__ import annotations
 import dataclasses
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 
 from ..calibrate.active import dof_joint_names
-from ..calibrate.closed_loop import LEKIWI_ARM_JOINT_BY_ID
+from ..calibrate.closed_loop import (
+    _DEFAULT_EPS,
+    _DEFAULT_FC,
+    _DEFAULT_TRAIN_FRAC,
+    LEKIWI_ARM_JOINT_BY_ID,
+)
 from ..errors import CalibrationError
 from ..robot import Robot
 from .stability import (
@@ -56,6 +61,21 @@ from .stability import (
 #: only valid for the waveform normalization it priced in, so the field is not
 #: optional metadata — a v1 plan (no field) is read back as the legacy
 #: ``√(2n)`` waveform, which is what the scripts of that era commanded.
+#: The torque noise each joint's closed-loop fit sees on the reference unit, N·m:
+#: the fit's residual RMS on the training split of the committed LeKiwi captures
+#: (``test/calibrate/data/lekiwi/commanded_<joint>.json``, LK-0001), to two
+#: significant figures. The default noise level of a plan's predicted interval
+#: widths. One unit's measurement: another unit, servo or bus will differ, so a
+#: plan for one should pass its own noise level.
+REFERENCE_TORQUE_NOISE_NM = {
+    "shoulder_pan": 0.13,
+    "shoulder_lift": 0.097,
+    "elbow_flex": 0.042,
+    "wrist_flex": 0.013,
+    "wrist_roll": 0.00047,
+    "gripper": 0.00016,
+}
+
 PLAN_SCHEMA = "jaxterity-checkup-plan-v2"
 PLAN_SCHEMA_V1 = "jaxterity-checkup-plan-v1"
 
@@ -147,6 +167,13 @@ class PlanEntry:
     reason in ``note``. ``min_margin_m`` is the simulated worst ZMP margin of
     this entry's motion (excitation only; the shared transit is reported on
     the plan).
+
+    ``predicted_half_width`` is, for a feasible joint entry, the predicted 95 %
+    confidence half-width of each parameter its capture identifies
+    (``"<joint>.damping"`` in N·m·s/rad, ``"<joint>.friction"`` in N·m) at the
+    torque noise ``noise_nm`` (N·m), with the plan's robot standing in for the
+    unit: :func:`predicted_half_width`. Empty for the load trace, an infeasible
+    entry, or a joint with no noise level.
     """
 
     kind: str  # "joint" | "load"
@@ -159,6 +186,8 @@ class PlanEntry:
     min_margin_m: float
     feasible: bool
     note: str = ""
+    noise_nm: float | None = None
+    predicted_half_width: dict[str, float] = dataclasses.field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         d = dataclasses.asdict(self)
@@ -214,6 +243,11 @@ class CapturePlan:
                 min_margin_m=float(e["min_margin_m"]),
                 feasible=bool(e["feasible"]),
                 note=e.get("note", ""),
+                noise_nm=e.get("noise_nm"),
+                predicted_half_width={
+                    k: float(v)
+                    for k, v in (e.get("predicted_half_width") or {}).items()
+                },
             )
             for e in d["entries"]
         )
@@ -282,6 +316,115 @@ def _ticks_to_rad(ticks: float, row: dict) -> float:
     return row["sign"] * (ticks - row["offset_ticks"]) / row["ticks_per_rad"]
 
 
+def predicted_half_width(
+    robot: Robot,
+    joint: str,
+    amp_rad: float,
+    *,
+    center_rad: float,
+    pose_rad: Mapping[str, float],
+    duration_s: float,
+    rate_hz: float,
+    noise_nm: float,
+    kind: str = MULTISINE_KIND,
+    train_frac: float = _DEFAULT_TRAIN_FRAC,
+    eps: float = _DEFAULT_EPS,
+    z: float = 1.96,
+) -> dict[str, float]:
+    """The confidence half-widths a planned capture will give its joint's fit.
+
+    The closed-loop fit is a linear least squares
+    (:func:`~jaxterity.calibrate.identify_closed_loop`) on the columns
+    ``[load, 1, −q̇, −tanh(q̇/ε)]`` over its training split, so its parameter
+    covariance is ``noise² (XᵀX)⁻¹``. This evaluates that covariance before
+    anything is captured, on a noiseless simulated capture of the planned motion
+    (:func:`~jaxterity.calibrate.simulate_commanded_capture` on ``robot``, whose
+    rigid body and friction stand in for the unit), at a torque noise level
+    ``noise_nm`` (the fit's equation error, N·m). Returns ``z`` standard errors
+    per channel: the 95 % half-width at the default ``z``.
+
+    Checked against the spread of fits of simulated captures at the same noise
+    (``test/checkup/test_plan_widths.py``): within a factor 1.5 wherever the
+    fit is unbiased. What it does not predict is bias: where the noise is large
+    against the joint's torque signal (a yaw joint in a tucked pose, a light
+    wrist), the noise in the logged load biases the fit toward zero friction and
+    its spread falls below this width.
+
+    Args
+    ----
+    robot : Robot
+        The model standing in for the unit (its friction enters the load).
+    joint : str
+        The excited joint.
+    amp_rad, center_rad : float
+        Excitation amplitude and center, rad.
+    pose_rad : Mapping[str, float]
+        The held pose, rad by joint name.
+    duration_s, rate_hz : float
+        Capture duration (s) and command rate (Hz).
+    noise_nm : float
+        Torque noise standard deviation, N·m (see
+        :data:`REFERENCE_TORQUE_NOISE_NM`).
+    kind : str
+        Waveform version.
+    train_frac : float
+        The fit's training fraction (its held-out split is not fitted).
+    eps : float
+        Coulomb smoothing velocity, rad/s — the fit's.
+    z : float
+        Standard errors per half-width (1.96: 95 %).
+
+    Returns
+    -------
+    dict[str, float]
+        ``{"damping": N·m·s/rad, "friction": N·m}``.
+
+    Raises
+    ------
+    CalibrationError
+        If ``joint`` is not a DOF of ``robot`` or the segment is too short.
+
+    Units
+    -----
+    rad, s, Hz, N·m.
+
+    Examples
+    --------
+    >>> from jaxterity import zoo
+    >>> w = predicted_half_width(zoo.load("so100"), "shoulder_lift", 0.3,
+    ...     center_rad=-0.83, pose_rad={}, duration_s=16.0, rate_hz=80.0,
+    ...     noise_nm=0.05)
+    >>> sorted(w)
+    ['damping', 'friction']
+    """
+    from ..calibrate.closed_loop import (
+        _filtered_derivatives,
+        simulate_commanded_capture,
+    )
+
+    capture = simulate_commanded_capture(
+        robot,
+        joint,
+        amp_rad=amp_rad,
+        center_rad=center_rad,
+        pose_rad=pose_rad,
+        duration_s=duration_s,
+        rate_hz=rate_hz,
+        kind=kind,
+        eps=eps,
+    )
+    qd, _qdd = _filtered_derivatives(capture, _DEFAULT_FC)
+    n = max(10, int(train_frac * capture.n_samples))
+    design = np.column_stack(
+        [capture.load_proxy, np.ones_like(qd), -qd, -np.tanh(qd / eps)]
+    )[:n]
+    cov = float(noise_nm) ** 2 * np.linalg.pinv(design.T @ design)
+    return {
+        "damping": float(z * np.sqrt(cov[2, 2])),
+        "friction": float(z * np.sqrt(cov[3, 3])),
+    }
+
+
 def build_capture_plan(
     robot: Robot,
     calibration: str | Path | dict,
@@ -299,6 +442,7 @@ def build_capture_plan(
     guard_margin_ticks: int = 80,
     excitation_kind: str = MULTISINE_KIND,
     optimize: bool = False,
+    noise_nm: float | Mapping[str, float] | None = None,
 ) -> CapturePlan:
     """Build and vet the full capture plan from a declared start pose.
 
@@ -378,6 +522,13 @@ def build_capture_plan(
         but bounded win, and the remaining headroom is in the excitation's
         *shape*, not its size — which is the ``design_probe`` work above.
 
+    noise_nm : float | Mapping[str, float] | None
+        Torque noise level, N·m, for each joint entry's predicted interval
+        widths (``PlanEntry.predicted_half_width``): one for all joints or per
+        joint. ``None`` (default) takes :data:`REFERENCE_TORQUE_NOISE_NM`, the
+        reference unit's measured fit residual per joint; a joint with no level
+        gets no widths.
+
     Returns
     -------
     CapturePlan
@@ -389,6 +540,13 @@ def build_capture_plan(
         If the pose itself is statically unstable on the declared base, or a
         pose joint is unknown to the robot/calibration.
     """
+    noise_levels: Mapping[str, float] = (
+        REFERENCE_TORQUE_NOISE_NM
+        if noise_nm is None
+        else noise_nm
+        if isinstance(noise_nm, Mapping)
+        else {name: float(noise_nm) for name in LEKIWI_ARM_JOINT_BY_ID.values()}
+    )
     dof_names = dof_joint_names(robot)
     rows = _cal_rows(calibration)
     joint_by_id = {
@@ -492,6 +650,25 @@ def build_capture_plan(
                     break
                 amp = int(amp * _DERATE_FACTOR)
         feasible = margin >= base.margin_min_m and amp >= _MIN_AMP_TICKS
+        noise = noise_levels.get(name)
+        widths = (
+            {
+                f"{name}.{channel}": width
+                for channel, width in predicted_half_width(
+                    robot,
+                    name,
+                    amp / float(row["ticks_per_rad"]),
+                    center_rad=center_rad,
+                    pose_rad=dict(zip(dof_names, (float(v) for v in pose_vec))),
+                    duration_s=duration_s,
+                    rate_hz=rate_hz,
+                    noise_nm=float(noise),
+                    kind=excitation_kind,
+                ).items()
+            }
+            if feasible and noise is not None
+            else {}
+        )
         entries.append(
             PlanEntry(
                 kind="joint",
@@ -506,6 +683,8 @@ def build_capture_plan(
                 note=""
                 if feasible
                 else "infeasible from this pose — even minimum amplitude tips",
+                noise_nm=None if noise is None else float(noise),
+                predicted_half_width=widths,
             )
         )
 

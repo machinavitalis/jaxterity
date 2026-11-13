@@ -374,6 +374,7 @@ from .aging import (  # noqa: E402
     update_twin_thermal,
 )
 from .fleet import healthy_population, latin_hypercube, sample_g1_units  # noqa: E402
+from .staleness import TwinStaleness, twin_staleness  # noqa: E402
 
 __all__ = [
     "Twin",
@@ -390,4 +391,6 @@ __all__ = [
     "TwinHistory",
     "update_twin_thermal",
     "track_thermal_drift",
+    "TwinStaleness",
+    "twin_staleness",
 ]

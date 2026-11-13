@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import importlib.resources
 import json
+import os
 
 import jax.numpy as jnp
 
@@ -114,7 +115,11 @@ def calibrated(name: str) -> Robot:
             "Either run the relevant sysid recipe and commit the result, or "
             f"use zoo.load({name!r}) for the uncalibrated robot."
         ) from e
-    payload = json.loads(text)
+    return _robot_from_payload(name, json.loads(text))
+
+
+def _robot_from_payload(name: str, payload: dict) -> Robot:
+    """The robot a ``calibrated.json`` payload describes, on ``load(name)``."""
     robot = load(name)
     fitted_jax = {k: jnp.asarray(float(v)) for k, v in payload["fitted"].items()}
     res = SysidResult(
@@ -185,14 +190,22 @@ def recalibrate(
     recipe: str = "inertial",
     write: bool = True,
     note: str = "",
+    directory: str | os.PathLike[str] | None = None,
 ) -> tuple[Robot, dict]:
     """Recalibrate a zoo robot from real telemetry; optionally commit.
 
     The follow-up that makes the synthetic ``calibrated.json``
     artifacts replaceable by real-hardware fits. Loads the robot, runs the
     selected sysid recipe on the provided telemetry, builds the new
-    ``calibrated.json`` payload, and (if ``write=True``) overwrites the
-    committed file in place.
+    ``calibrated.json`` payload, and (if ``write=True``) writes it as the
+    robot's ``calibrated.json``.
+
+    The fit it replaces is kept, not lost: before writing, the current
+    ``calibrated.json`` is copied unchanged to ``calibrations/<handle>.json``
+    beside it, ``<handle>`` being the attestation handle of the robot it
+    describes (what :func:`calibrated` returned until now). The new payload
+    carries both handles: ``"attestation_handle"`` (the new robot's) and
+    ``"replaces"`` (the kept one's, ``None`` when there was no fit).
 
     Args
     ----
@@ -214,13 +227,18 @@ def recalibrate(
     note : str
         Optional human-readable note written into the JSON ``"note"`` field.
         Useful for recording the hardware / date / experimenter context.
+    directory : str | PathLike | None
+        The directory holding the robot's ``calibrated.json``. Default: the
+        zoo robot's package directory (the installed fit). Point it at a copy
+        to recalibrate without touching the package.
 
     Returns
     -------
     (Robot, dict)
         The newly calibrated Robot and the payload dict (matching the
         on-disk JSON shape; ``"synthetic": False`` because this came from a
-        real fit, not the URDF defaults).
+        real fit, not the URDF defaults). ``payload["attestation_handle"]`` is
+        the new robot's handle and ``payload["replaces"]`` the replaced fit's.
 
     Raises
     ------
@@ -250,6 +268,19 @@ def recalibrate(
             )
         result = recipes[recipe](telemetry, robot)
     calibrated_robot = result.apply_to(robot)
+    if directory is None:
+        mod_file = importlib.import_module(f"jaxterity.zoo.{name}").__file__
+        assert mod_file is not None, f"zoo.{name} subpackage has no __file__"
+        home = Path(mod_file).parent
+    else:
+        home = Path(directory)
+    out = home / "calibrated.json"
+    previous_text = out.read_text() if out.is_file() else None
+    replaces = (
+        None
+        if previous_text is None
+        else _robot_from_payload(name, json.loads(previous_text)).attestation_handle
+    )
     payload = {
         "recipe_name": result.recipe_name,
         "recipe_version": result.recipe_version,
@@ -259,12 +290,14 @@ def recalibrate(
         "synthetic": False,
         "note": note
         or f"Recalibrated via {result.recipe_name} on user-supplied telemetry.",
+        "attestation_handle": calibrated_robot.attestation_handle,
+        "replaces": replaces,
     }
     if write:
-        mod_file = importlib.import_module(f"jaxterity.zoo.{name}").__file__
-        assert mod_file is not None, f"zoo.{name} subpackage has no __file__"
-        pkg_dir = Path(mod_file).parent
-        out = pkg_dir / "calibrated.json"
+        if previous_text is not None:
+            kept = home / "calibrations" / f"{replaces}.json"
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text(previous_text)
         out.write_text(json.dumps(payload, indent=2) + "\n")
     return calibrated_robot, payload
 

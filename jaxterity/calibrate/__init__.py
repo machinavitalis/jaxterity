@@ -30,9 +30,14 @@ from .active import (
 from .battery import BusLoadCapture, fit_battery_sag, load_bus_load_trace
 from .closed_loop import (
     CommandedCapture,
+    FitComparison,
+    compare_fits,
     cross_trajectory_validation,
+    held_out_window,
     identify_closed_loop,
     load_commanded_capture,
+    plant_parameters,
+    simulate_commanded_capture,
 )
 from .excitation import (
     HoldExcitation,
@@ -51,6 +56,7 @@ from .pose_conditioned import (
     joint_angle_feature,
     require_same_pose,
 )
+from .prior import GaussianPrior
 from .thermal import (
     THERMAL_CAPTURE_SCHEMA,
     calibrate_twin_thermal,
@@ -74,6 +80,12 @@ __all__ = [
     "load_commanded_capture",
     "identify_closed_loop",
     "cross_trajectory_validation",
+    "plant_parameters",
+    "FitComparison",
+    "compare_fits",
+    "held_out_window",
+    "simulate_commanded_capture",
+    "GaussianPrior",
     "BusLoadCapture",
     "load_bus_load_trace",
     "fit_battery_sag",

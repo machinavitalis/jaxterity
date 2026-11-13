@@ -58,7 +58,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
@@ -66,6 +66,10 @@ from ..errors import CalibrationError
 from ..robot import Robot
 from ..sysid import SysidResult
 from .active import dof_joint_names
+
+if TYPE_CHECKING:
+    from ..checkup.report import CheckupReport
+    from .prior import GaussianPrior
 
 #: Servo-id -> joint name for the SO-101 / LeKiwi arm (wheels 7..9 excluded).
 LEKIWI_ARM_JOINT_BY_ID = {
@@ -120,6 +124,12 @@ class CommandedCapture:
         BLAKE2b hash of the raw capture bytes (telemetry provenance).
     meta : dict
         The capture's excitation metadata (kind, amplitude, multisine freqs, …).
+    qd_measured : np.ndarray | None
+        The excited joint's velocity from the servo's own speed register, rad/s,
+        shape ``(n,)`` (calibration-signed; quantised in the register's steps),
+        or ``None`` when the capture has no ``speed_raw`` channel. Not used by
+        the fit, which differentiates the low-passed position; kept so a log
+        can be compared with a model on velocity as well.
     """
 
     joint: str
@@ -131,6 +141,7 @@ class CommandedCapture:
     dof_names: tuple[str, ...]
     source_hash: str
     meta: dict
+    qd_measured: np.ndarray | None = None
 
     @property
     def n_samples(self) -> int:
@@ -253,6 +264,13 @@ def load_commanded_capture(
         dof_names=dof_names,
         source_hash=hashlib.blake2b(raw_bytes, digest_size=16).hexdigest(),
         meta=dict(cap.get("excitation", {})),
+        qd_measured=(
+            None
+            if cap.get("speed_raw") is None
+            else _ticks_to_rad(
+                np.asarray(cap["speed_raw"], float), {**cal, "offset_ticks": 0.0}
+            )
+        ),
     )
 
 
@@ -321,6 +339,7 @@ def identify_closed_loop(
     fc: float = _DEFAULT_FC,
     eps: float = _DEFAULT_EPS,
     train_frac: float = _DEFAULT_TRAIN_FRAC,
+    prior: "GaussianPrior | None" = None,
 ) -> SysidResult:
     """Identify a joint's viscous/Coulomb friction from a commanded-excitation capture.
 
@@ -355,6 +374,17 @@ def identify_closed_loop(
         Coulomb smoothing velocity, rad/s.
     train_frac : float
         Fraction of samples used to fit; the rest is the held-out test split.
+    prior : GaussianPrior | None
+        A Gaussian prior on the joint's damping and friction
+        (:class:`~jaxterity.calibrate.GaussianPrior`, or any object with
+        ``keys`` and ``marginal()``), such as one pooled from earlier fits of
+        the same model, holding ``"<joint>.damping"`` and
+        ``"<joint>.friction"``: the fit becomes the Gaussian posterior (MAP) of
+        those two given the capture, flat on the measurement calibration, with
+        the noise variance estimated from the unregularised fit's residual. An
+        informative prior pulls a weakly identified unit toward its mean and
+        narrows its interval; a vague prior leaves the fit as it was. ``None``
+        (default): the data alone.
 
     Returns
     -------
@@ -369,7 +399,8 @@ def identify_closed_loop(
     Raises
     ------
     CalibrationError
-        If the capture is too short to split, or the regression is rank-deficient.
+        If the capture is too short to split, the regression is rank-deficient,
+        or ``prior`` holds no damping and friction for the joint.
     """
     n = capture.n_samples
     if n < 20:
@@ -406,6 +437,28 @@ def identify_closed_loop(
     sigma2 = float(resid_tr @ resid_tr) / dof
     xtx_inv = np.linalg.pinv(design[tr].T @ design[tr])
     var = sigma2 * np.diag(xtx_inv)  # [K_t, c0, b, tau_c]
+    if prior is not None:
+        # Gaussian prior on (b, tau_c), flat on the measurement calibration:
+        # the posterior precision adds the prior's on the friction block.
+        keys = (f"{capture.joint}.damping", f"{capture.joint}.friction")
+        missing = [k for k in keys if k not in prior.keys]
+        if missing:
+            raise CalibrationError(
+                f"identify_closed_loop: the prior holds no {missing}; it holds "
+                f"{list(prior.keys)}. Give a prior on {capture.joint!r}'s damping "
+                "and friction to fit it with one."
+            )
+        mu, cov_prior = prior.marginal(keys)
+        prior_precision = np.zeros((4, 4))
+        prior_precision[2:, 2:] = np.linalg.pinv(cov_prior)
+        precision = design[tr].T @ design[tr] / sigma2 + prior_precision
+        rhs = design[tr].T @ tau_rb[tr] / sigma2
+        rhs[2:] += prior_precision[2:, 2:] @ mu
+        posterior = np.linalg.pinv(precision)
+        coef = posterior @ rhs
+        K_t, c0, b, tau_c = (float(c) for c in coef)
+        resid_tr = tau_rb[tr] - design[tr] @ coef
+        var = np.diag(posterior)
 
     # Held-out fit-quality vs the incoming model (baseline: load+offset only on top
     # of the robot's current friction — no per-unit viscous/Coulomb identified;
@@ -453,9 +506,43 @@ def identify_closed_loop(
     )
 
 
+def plant_parameters(fit: "SysidResult | CheckupReport") -> dict[str, float]:
+    """The plant parameters a fit carries, whatever holds them.
+
+    A :class:`~jaxterity.sysid.SysidResult` keeps them in its ``fitted`` dict; a
+    :class:`~jaxterity.checkup.CheckupReport` returns them from its ``fitted()``
+    method. Both are ``"<joint>.damping"`` / ``"<joint>.friction"`` keys in the
+    :meth:`Robot.with_parameters` convention, here as plain floats.
+
+    Args
+    ----
+    fit : SysidResult | CheckupReport
+        A fit from :func:`identify_closed_loop`, or a stored checkup report.
+
+    Returns
+    -------
+    dict[str, float]
+        The fitted channels.
+
+    Raises
+    ------
+    CalibrationError
+        If ``fit`` carries neither form.
+    """
+    fitted = getattr(fit, "fitted", None)
+    if callable(fitted):
+        fitted = fitted()
+    if not isinstance(fitted, Mapping):
+        raise CalibrationError(
+            f"plant_parameters: {type(fit).__name__} carries no fitted parameters; "
+            "pass a SysidResult from identify_closed_loop or a CheckupReport."
+        )
+    return {str(k): float(v) for k, v in fitted.items()}
+
+
 def cross_trajectory_validation(
     robot: Robot,
-    fit: SysidResult,
+    fit: "SysidResult | CheckupReport",
     validation: CommandedCapture,
     *,
     fc: float = _DEFAULT_FC,
@@ -483,9 +570,10 @@ def cross_trajectory_validation(
         not counted: the baseline is the frictionless model. A channel the fit
         held is scored at the robot's own value, as ``fit.apply_to(robot)``
         leaves it.
-    fit : SysidResult
-        A fit from :func:`identify_closed_loop` (its ``{joint}.damping`` /
-        ``{joint}.friction`` are the transferred plant parameters).
+    fit : SysidResult | CheckupReport
+        A fit from :func:`identify_closed_loop`, or a stored checkup report (its
+        ``fitted()``): its ``{joint}.damping`` / ``{joint}.friction`` are the
+        transferred plant parameters. A report and the fit it stores score alike.
     validation : CommandedCapture
         A separately captured trajectory of the *same* joint.
     fc, eps : float
@@ -502,8 +590,9 @@ def cross_trajectory_validation(
     qd, qdd = _filtered_derivatives(validation, fc)
     tau_rb, b0, tau_c0 = _rigid_body_torque(robot, validation, qd, qdd)
     # A channel the fit held keeps the robot's own value, as apply_to leaves it.
-    b = float(fit.fitted.get(f"{joint}.damping", b0))
-    tau_c = float(fit.fitted.get(f"{joint}.friction", tau_c0))
+    plant = plant_parameters(fit)
+    b = plant.get(f"{joint}.damping", b0)
+    tau_c = plant.get(f"{joint}.friction", tau_c0)
     friction = b * qd + tau_c * np.tanh(qd / eps)  # transferred plant torque
 
     design = np.column_stack([validation.load_proxy, np.ones(len(qd))])
@@ -520,10 +609,337 @@ def cross_trajectory_validation(
     }
 
 
+def simulate_commanded_capture(
+    robot: Robot,
+    joint: str,
+    *,
+    amp_rad: float,
+    center_rad: float | None = None,
+    pose_rad: Mapping[str, float] | None = None,
+    duration_s: float = 16.0,
+    rate_hz: float = 80.0,
+    kind: str | None = None,
+    K_t: float = 1.0,
+    load_offset: float = 0.0,
+    noise_nm: float = 0.0,
+    seed: int = 0,
+    fc: float = _DEFAULT_FC,
+    eps: float = _DEFAULT_EPS,
+) -> CommandedCapture:
+    """A commanded-excitation capture of a simulated unit, as the fit would read it.
+
+    The unit is ``robot``: its rigid-body model and its own damping and Coulomb
+    friction on ``joint`` are the plant truth. The joint follows the checkup's
+    multisine about ``center_rad`` exactly (a servo with perfect tracking), the
+    other joints hold ``pose_rad``, and the logged torque proxy is the torque the
+    servo delivers — rigid-body torque (MuJoCo inverse dynamics, from the same
+    low-passed derivatives :func:`identify_closed_loop` takes) plus the joint's
+    friction plus a torque disturbance the rigid-body model does not carry
+    (Gaussian, standard deviation ``noise_nm``) — through the measurement
+    calibration ``load_proxy = (tau - load_offset) / K_t``. So the fit's equation
+    error is the disturbance, in N·m, with the regressors exact: the fit is
+    unbiased, and a fit of a noiseless capture recovers the robot's friction.
+    (Noise in the proxy itself would sit in a regressor and bias the fit toward
+    zero friction; that is a different study.)
+
+    For studies: the spread of fits at a noise level, or a simulated fleet
+    (several units with their parameters drawn around nominal, a capture each).
+    Nothing here is a measurement.
+
+    Args
+    ----
+    robot : Robot
+        The simulated unit (e.g. ``zoo.load("so100").with_parameters(...)``).
+    joint : str
+        The excited joint (a DOF of ``robot``).
+    amp_rad : float
+        Multisine amplitude, rad.
+    center_rad : float | None
+        Excitation center, rad. Default: ``pose_rad[joint]``, else 0.
+    pose_rad : Mapping[str, float] | None
+        The held pose by joint name, rad; joints not named are at 0.
+    duration_s, rate_hz : float
+        Capture duration (s) and sample rate (Hz).
+    kind : str | None
+        Waveform version; default the checkup's current one.
+    K_t, load_offset : float
+        The duty-proxy calibration: N·m per proxy unit, and N·m offset.
+    noise_nm : float
+        Standard deviation of the torque disturbance (the fit's equation
+        error), N·m.
+    seed : int
+        Noise seed (the capture is reproducible).
+    fc, eps : float
+        Derivative low-pass cutoff (Hz) and Coulomb smoothing velocity (rad/s);
+        match the fit's.
+
+    Returns
+    -------
+    CommandedCapture
+        The capture; ``meta["simulated"]`` is True, and ``source_hash`` digests
+        the unit's handle and every argument.
+
+    Raises
+    ------
+    CalibrationError
+        If ``joint`` is not a DOF of ``robot`` or the capture is too short.
+
+    Units
+    -----
+    rad, s, Hz, N·m.
+    """
+    from ..checkup.probe import commanded_velocity
+    from ..checkup.stability import MULTISINE_KIND
+
+    dof_names = dof_joint_names(robot)
+    if joint not in dof_names:
+        raise CalibrationError(
+            f"simulate_commanded_capture: {joint!r} is not a DOF of the robot "
+            f"(DOFs: {dof_names})."
+        )
+    held = dict(pose_rad or {})
+    centre = float(held.get(joint, 0.0) if center_rad is None else center_rad)
+    waveform = kind or MULTISINE_KIND
+    q_rel, _ = commanded_velocity(
+        amp_rad, duration_s=duration_s, rate_hz=rate_hz, kind=waveform
+    )
+    t = np.arange(q_rel.size) / float(rate_hz)
+    pose = np.asarray([float(held.get(n, 0.0)) for n in dof_names])
+    pose[dof_names.index(joint)] = centre
+    inputs = {
+        "unit": robot.attestation_handle,
+        "joint": joint,
+        "amp_rad": amp_rad,
+        "center_rad": centre,
+        "pose_rad": pose.tolist(),
+        "duration_s": duration_s,
+        "rate_hz": rate_hz,
+        "kind": waveform,
+        "K_t": K_t,
+        "load_offset": load_offset,
+        "noise_nm": noise_nm,
+        "seed": seed,
+    }
+    capture = CommandedCapture(
+        joint=joint,
+        servo_id={v: k for k, v in LEKIWI_ARM_JOINT_BY_ID.items()}.get(joint, 0),
+        t=t,
+        q=centre + q_rel,
+        load_proxy=np.zeros_like(t),
+        pose_rad=pose,
+        dof_names=dof_names,
+        source_hash=hashlib.blake2b(
+            json.dumps(inputs, sort_keys=True).encode(), digest_size=16
+        ).hexdigest(),
+        meta={**inputs, "simulated": True},
+    )
+    qd, qdd = _filtered_derivatives(capture, fc)
+    tau_rb, b, tau_c = _rigid_body_torque(robot, capture, qd, qdd)
+    noise = np.random.default_rng(seed).normal(0.0, noise_nm, t.size)
+    delivered = tau_rb + b * qd + tau_c * np.tanh(qd / eps) + noise
+    return dataclasses.replace(
+        capture, load_proxy=(delivered - load_offset) / float(K_t)
+    )
+
+
+def held_out_window(capture: CommandedCapture, held_out: float) -> CommandedCapture:
+    """The tail of a capture a fit did not see: its last ``held_out`` fraction.
+
+    The same split :func:`identify_closed_loop` makes with
+    ``train_frac = 1 - held_out``: samples from ``int((1 - held_out) * n)`` on.
+    Every per-sample channel is sliced (``t``, ``q``, ``load_proxy`` and, when
+    present, ``qd_measured``); the pose, provenance hash and metadata are kept.
+
+    Args
+    ----
+    capture : CommandedCapture
+        A parsed capture.
+    held_out : float
+        Fraction of the capture to keep, in ``(0, 1)``.
+
+    Returns
+    -------
+    CommandedCapture
+        The held-out tail, on the capture's own time base.
+
+    Raises
+    ------
+    CalibrationError
+        If ``held_out`` is not in ``(0, 1)`` or leaves fewer than 5 samples.
+    """
+    if not 0.0 < held_out < 1.0:
+        raise CalibrationError(
+            f"held_out_window: held_out must be a fraction in (0, 1), got {held_out}."
+        )
+    k = int((1.0 - held_out) * capture.n_samples)
+    if capture.n_samples - k < 5:
+        raise CalibrationError(
+            f"held_out_window: held_out={held_out} keeps {capture.n_samples - k} of "
+            f"{capture.n_samples} samples; need at least 5."
+        )
+    return dataclasses.replace(
+        capture,
+        t=capture.t[k:],
+        q=capture.q[k:],
+        load_proxy=capture.load_proxy[k:],
+        qd_measured=None if capture.qd_measured is None else capture.qd_measured[k:],
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class FitComparison:
+    """Several fits scored on the same held-out window of the same captures.
+
+    Built by :func:`compare_fits`. Every number is
+    :func:`cross_trajectory_validation` on the window, so each fit's plant
+    friction is carried over and the duty-proxy scale is refit on the window
+    for every fit alike.
+
+    Fields
+    ------
+    labels : tuple[str, ...]
+        The fits' names, in the order given.
+    joints : tuple[str, ...]
+        The scored joints, one per capture, in the order given.
+    window : dict[str, tuple[float, float]]
+        Per joint, the first and last time (s, the capture's time base) of the
+        held-out window.
+    rms : dict[str, dict[str, float]]
+        Per fit, per joint: the torque-prediction RMS error on the window, N·m.
+    reduction : dict[str, dict[str, float]]
+        Per fit, per joint: the reduction of that error against the
+        frictionless model.
+    rms_baseline : dict[str, float]
+        Per joint: the frictionless model's RMS error on the window, N·m.
+    best : dict[str, str]
+        Per joint: the label of the fit with the lowest error.
+    """
+
+    labels: tuple[str, ...]
+    joints: tuple[str, ...]
+    window: dict[str, tuple[float, float]]
+    rms: dict[str, dict[str, float]]
+    reduction: dict[str, dict[str, float]]
+    rms_baseline: dict[str, float]
+    best: dict[str, str]
+
+    def improvement(self, new: str, old: str) -> dict[str, float]:
+        """Per joint, ``1 - rms[new] / rms[old]``: how much lower fit ``new``'s
+        error is than fit ``old``'s on the same window (negative: higher)."""
+        return {
+            j: 1.0 - self.rms[new][j] / self.rms[old][j]
+            if self.rms[old][j] > 0
+            else 0.0
+            for j in self.joints
+        }
+
+    def summary(self) -> str:
+        """One line per joint: each fit's held-out RMS and the better one."""
+        lines = []
+        for j in self.joints:
+            t0, t1 = self.window[j]
+            scores = "  ".join(
+                f"{label}={self.rms[label][j]:.4g}" for label in self.labels
+            )
+            lines.append(
+                f"{j:16s} window {t0:.2f}-{t1:.2f} s  {scores} N·m  "
+                f"best: {self.best[j]}"
+            )
+        return "\n".join(lines)
+
+
+def compare_fits(
+    robot: Robot,
+    fits: "Mapping[str, SysidResult | CheckupReport] | Sequence[Any]",
+    captures: "CommandedCapture | Sequence[CommandedCapture]",
+    *,
+    held_out: float = 1.0 - _DEFAULT_TRAIN_FRAC,
+    fc: float = _DEFAULT_FC,
+    eps: float = _DEFAULT_EPS,
+) -> FitComparison:
+    """Score two or more fits on the same held-out window, and say which is better.
+
+    The review of a recalibration: take the tail of each new capture (the part
+    the new fit did not see, :func:`held_out_window`) and score every fit on it
+    with :func:`cross_trajectory_validation` — the old fit (a stored
+    :class:`~jaxterity.checkup.CheckupReport`), the new one (a ``SysidResult``),
+    or any number of either.
+
+    Args
+    ----
+    robot : Robot
+        The robot whose rigid-body model gives the torque (the unit's model).
+        A channel a fit does not carry is scored at the robot's own value.
+    fits : Mapping[str, SysidResult | CheckupReport] or a sequence of them
+        The fits, by name; a sequence is named ``"fit 1"``, ``"fit 2"``, ….
+    captures : CommandedCapture or a sequence of them
+        One capture per joint to score on (all of it is loaded; only its
+        held-out tail is used).
+    held_out : float
+        Fraction of each capture's tail to score on. Default 0.3, the split
+        :func:`identify_closed_loop` holds out.
+    fc, eps : float
+        Derivative low-pass cutoff (Hz) and Coulomb smoothing velocity (rad/s);
+        match the fits' settings.
+
+    Returns
+    -------
+    FitComparison
+        Each fit's error per joint on the same window, and the best per joint.
+
+    Raises
+    ------
+    CalibrationError
+        If no fits or captures are given, or ``held_out`` is not a usable
+        fraction.
+
+    Units
+    -----
+    Errors in N·m; times in s.
+    """
+    named = (
+        {str(k): v for k, v in fits.items()}
+        if isinstance(fits, Mapping)
+        else {f"fit {i + 1}": f for i, f in enumerate(fits)}
+    )
+    caps = [captures] if isinstance(captures, CommandedCapture) else list(captures)
+    if not named or not caps:
+        raise CalibrationError("compare_fits: give at least one fit and one capture.")
+    labels = tuple(named)
+    rms: dict[str, dict[str, float]] = {label: {} for label in labels}
+    reduction: dict[str, dict[str, float]] = {label: {} for label in labels}
+    window: dict[str, tuple[float, float]] = {}
+    baseline: dict[str, float] = {}
+    for cap in caps:
+        tail = held_out_window(cap, held_out)
+        window[cap.joint] = (float(tail.t[0]), float(tail.t[-1]))
+        for label, fit in named.items():
+            score = cross_trajectory_validation(robot, fit, tail, fc=fc, eps=eps)
+            rms[label][cap.joint] = score["rms_fitted"]
+            reduction[label][cap.joint] = score["reduction"]
+            baseline[cap.joint] = score["rms_baseline"]
+    joints = tuple(cap.joint for cap in caps)
+    best = {j: min(labels, key=lambda label: rms[label][j]) for j in joints}
+    return FitComparison(
+        labels=labels,
+        joints=joints,
+        window=window,
+        rms=rms,
+        reduction=reduction,
+        rms_baseline=baseline,
+        best=best,
+    )
+
+
 __all__ = [
     "CommandedCapture",
+    "FitComparison",
+    "compare_fits",
+    "held_out_window",
+    "simulate_commanded_capture",
     "load_commanded_capture",
     "identify_closed_loop",
     "cross_trajectory_validation",
+    "plant_parameters",
     "LEKIWI_ARM_JOINT_BY_ID",
 ]

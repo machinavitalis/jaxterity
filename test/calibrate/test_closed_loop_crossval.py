@@ -116,3 +116,22 @@ def test_cross_validation_keeps_the_robots_value_for_a_held_channel(robot):
     assert cross_trajectory_validation(carrying, held, val) == pytest.approx(
         cross_trajectory_validation(robot, both, val), rel=1e-9
     )
+
+
+def test_a_checkup_report_is_scored_like_the_fit_it_stores(robot):
+    """A stored checkup report and a ``SysidResult`` of the same fit score alike."""
+    from jaxterity.checkup import run_checkup
+
+    card = run_checkup(
+        [_DATA / "commanded_shoulder_pan.json"],
+        serial="SN-1",
+        calibration=_CALIB,
+        now="2026-07-28T00:00:00+00:00",
+        total_uncertainty=False,
+    )
+    fit = identify_closed_loop(robot, _load("commanded_shoulder_pan.json", robot))
+    capture = _load("validation_shoulder_pan.json", robot)
+    from_card = cross_trajectory_validation(robot, card, capture)
+    from_fit = cross_trajectory_validation(robot, fit, capture)
+    assert from_card == from_fit
+    assert from_card["reduction"] > 0.20

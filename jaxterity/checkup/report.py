@@ -27,7 +27,7 @@ import dataclasses
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
@@ -43,6 +43,9 @@ from ..robot import Robot
 from .protocol import CaptureProtocol, capture_protocol
 from .stability import MULTISINE_KIND_V1, multisine_peak_to_peak
 
+if TYPE_CHECKING:
+    from ..twin import Twin
+
 #: v2 adds the pinned capture protocol (:mod:`jaxterity.checkup.protocol`). A v1
 #: report is read back with ``protocol=None`` — honest: those runs predate the
 #: pin, so nothing can claim their method matched anything.
@@ -53,10 +56,25 @@ from .stability import MULTISINE_KIND_V1, multisine_peak_to_peak
 #: on this hardware — the Wald interval understated by ~4x and shoulder_pan's
 #: damping moved 3.29x with pose alone — so a report that omits them is a
 #: quantified claim that is wrong, not merely an incomplete one.
-SCHEMA = "jaxterity-checkup-v3"
+#: v4 adds what a user brings to the card and what a later reader needs: the
+#: user's pass line per joint (``requirement``), the score on a separately
+#: captured trajectory (``validation``), and the held pose itself (``pose_rad``),
+#: so pose attribution does not depend on a scalar feature alone. A v3 report
+#: reads back with all three empty.
+SCHEMA = "jaxterity-checkup-v4"
+SCHEMA_V3 = "jaxterity-checkup-v3"
 SCHEMA_V2 = "jaxterity-checkup-v2"
 SCHEMA_V1 = "jaxterity-checkup-v1"
 SCORE_FORMULA_VERSION = "1"
+#: The provenance recipe name of a channel :meth:`CheckupReport.apply_to` carried
+#: forward from a previous report instead of fitting it.
+CARRIED_FORWARD_RECIPE = "checkup.carried_forward"
+#: The version of :meth:`CheckupReport.unit_document`, an input to the unit handle.
+UNIT_HANDLE_VERSION = 1
+#: The battery fit's provenance record on a report's twin (as ``fit_battery_sag``
+#: names its recipe).
+_BATTERY_RECIPE = "battery.thevenin"
+_BATTERY_RECIPE_VERSION = "1.0"
 
 #: Gate thresholds (documented in each gate's detail string).
 _HELD_OUT_PASS = 0.10
@@ -119,6 +137,16 @@ class JointCheckup:
     recipes purely because the arm was extended differently, and the ratio
     damping/inertia was consistent to 4 % across the two. Recording it is what
     makes a later comparison checkable rather than a guess.
+
+    ``requirement`` is the user's pass line for the held-out reduction (a
+    fraction; ``None``: the built-in 10 % with its warn band), given to
+    :func:`run_checkup`. ``validation`` is the fit scored on a separately
+    captured trajectory of the joint (``rms_baseline`` / ``rms_fitted`` N·m,
+    ``reduction``, and the capture's ``telemetry_hash``;
+    :func:`~jaxterity.calibrate.cross_trajectory_validation`), or ``None`` when
+    no such capture was given. ``pose_rad`` is the arm's held pose during this
+    joint's capture, rad by joint name (the excited joint at its held position),
+    or ``None`` when no full calibration was given to convert it.
     """
 
     joint: str
@@ -138,6 +166,9 @@ class JointCheckup:
     damping_bias_fraction: float | None = None
     pose_feature: float | None = None
     pose_feature_name: str = ""
+    requirement: float | None = None
+    validation: dict[str, Any] | None = None
+    pose_rad: dict[str, float] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Plain-JSON form."""
@@ -183,7 +214,9 @@ class CheckupReport:
     the formula is versioned (``score_formula``) and documented in
     :func:`_score`. ``attestation_handle`` is the calibrated robot's handle
     after all fitted channels are bound — two units with different fits get
-    different handles, and a recalibration changes it.
+    different handles, and a recalibration changes it. :attr:`unit_handle`
+    adds the serial and the battery fit, so it names the unit, not just its
+    robot model.
     """
 
     schema: str
@@ -215,6 +248,54 @@ class CheckupReport:
         """True when no gate failed (warns allowed)."""
         return all(g.ok for g in self.gates)
 
+    # attestation: invariant — the robot's handle is unchanged; the unit handle
+    # is a separate digest over it, the serial and the battery fit.
+    def unit_document(self) -> dict[str, Any]:
+        """What :attr:`unit_handle` digests: the unit's identity, as plain JSON.
+
+        The serial, the calibrated robot's :attr:`attestation_handle`, and the
+        battery fit (``V_oc``, ``R_int`` and its telemetry hash; ``None`` for a
+        bench unit), under ``"unit_handle_version": 1``. Every field is in the
+        report itself, so a reader of any report, old ones included, recomputes
+        the handle from it.
+        """
+        battery = (
+            None
+            if self.battery is None
+            else {
+                "V_oc": float(self.battery.V_oc),
+                "R_int": float(self.battery.R_int),
+                "telemetry_hash": self.battery.telemetry_hash,
+            }
+        )
+        return {
+            "unit_handle_version": UNIT_HANDLE_VERSION,
+            "serial": self.serial,
+            "attestation_handle": self.attestation_handle,
+            "battery": battery,
+        }
+
+    @property
+    def unit_handle(self) -> str:
+        """This unit's handle: its serial, its calibrated robot and its battery.
+
+        :attr:`attestation_handle` is the calibrated *robot*'s handle, so the same
+        captures checked up under two serials give one robot handle. This one is
+        a BLAKE3 digest of :meth:`unit_document` (the canonical JSON of
+        :mod:`jaxterity.diagnostics.canonical`), so two serials give two unit
+        handles, a battery refit changes it, and the same unit checked up on the
+        same captures gives the same handle twice. It is derived, not stored:
+        :meth:`to_dict` writes it for readers, and an old report gets one.
+
+        Returns
+        -------
+        str
+            The hex digest.
+        """
+        from ..diagnostics.canonical import canonical_handle
+
+        return canonical_handle(self.unit_document()).split(":", 1)[1]
+
     def fitted(self) -> dict[str, float]:
         """The plant parameters the checkup identified, in the
         :meth:`Robot.with_parameters` convention: ``"<joint>.damping"`` and
@@ -230,7 +311,26 @@ class CheckupReport:
                 out[f"{j.joint}.friction"] = float(j.friction)
         return out
 
-    def apply_to(self, robot: Robot) -> Robot:
+    def unidentified(self) -> tuple[str, ...]:
+        """The channels this checkup excited but could not identify.
+
+        ``"<joint>.damping"`` / ``"<joint>.friction"`` for each channel whose fit
+        came out non-positive and was held (``JointCheckup.held``), in the
+        report's joint order. They are absent from :meth:`fitted`, so a robot
+        built from this report alone carries the baseline's value there (zero on
+        the frictionless ``zoo.load`` model); pass the unit's previous report as
+        ``previous`` to :meth:`apply_to` to keep its value instead.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Empty when every excited channel was identified.
+        """
+        return tuple(f"{j.joint}.{channel}" for j in self.joints for channel in j.held)
+
+    def apply_to(
+        self, robot: Robot, *, previous: "CheckupReport | None" = None
+    ) -> Robot:
         """The calibrated robot this report describes, built on ``robot``.
 
         Binds each joint's fitted damping and friction onto ``robot``
@@ -240,6 +340,30 @@ class CheckupReport:
         (``zoo.load(report.robot)``) the result's ``attestation_handle`` is the
         report's. Lower it with :meth:`Robot.to_mjcf` to step it in MuJoCo with
         the unit's friction on its joints. The input robot is unchanged.
+
+        A recalibration rarely identifies everything: a channel it could not
+        identify (:meth:`unidentified`) is not in :meth:`fitted`, and on the
+        frictionless baseline it would silently become zero. With ``previous``
+        (the unit's earlier report), each such channel the earlier report did
+        identify keeps that report's value, and the robot records it as carried
+        forward, not fitted: a provenance record
+        ``("checkup.carried_forward:<joint>.<channel>", "1", <telemetry hash of
+        the capture it was fitted on>)``, read back by
+        :func:`~jaxterity.checkup.carried_forward`. A channel neither report
+        identified keeps ``robot``'s own value.
+
+        Args
+        ----
+        robot : Robot
+            The model to bind onto, normally ``zoo.load(report.robot)``.
+        previous : CheckupReport | None
+            The unit's previous report, whose values fill this report's
+            unidentified channels. ``None`` (default) builds this report alone.
+
+        Returns
+        -------
+        Robot
+            The unit's calibrated robot.
 
         Raises
         ------
@@ -257,7 +381,81 @@ class CheckupReport:
             calibrated = calibrated.with_parameters(mine).with_provenance(
                 (RECIPE_NAME, RECIPE_VERSION, j.telemetry_hash)
             )
+        if previous is None:
+            return calibrated
+        earlier = {j.joint: j for j in previous.joints}
+        for key in self.unidentified():
+            joint, _, channel = key.partition(".")
+            source = earlier.get(joint)
+            value = None if source is None else getattr(source, channel)
+            if source is None or value is None:
+                continue
+            calibrated = calibrated.with_parameters(
+                {key: float(value)}
+            ).with_provenance(
+                (f"{CARRIED_FORWARD_RECIPE}:{key}", "1", source.telemetry_hash)
+            )
         return calibrated
+
+    def twin(
+        self,
+        *,
+        previous: "CheckupReport | None" = None,
+        T_amb: float = 298.15,
+    ) -> "Twin":
+        """The unit's twin, bound to its serial, in one call.
+
+        The robot is :meth:`apply_to` on the baseline the checkup ran against
+        (``zoo.load(report.robot)``), so ``twin.robot.attestation_handle`` is the
+        report's handle (with ``previous`` it also keeps the earlier report's
+        value for each channel this one could not identify). When the report fit
+        a battery, the twin carries its ``V_oc`` and ``R_int`` and records the
+        fit (``("battery.thevenin", "1.0", <its telemetry hash>)``) in its
+        provenance, so the twin's handle changes with the battery fit too.
+
+        What the checkup does not measure stays representative, not fitted: the
+        per-servo thermal parameters and the battery's torque-to-current gain are
+        the SO-101 / LeKiwi defaults of :func:`jaxterity.twin.lekiwi_twin`.
+
+        Args
+        ----
+        previous : CheckupReport | None
+            The unit's previous report (see :meth:`apply_to`).
+        T_amb : float
+            Ambient temperature, K.
+
+        Returns
+        -------
+        Twin
+            The unit's twin; ``twin.serial == report.serial``.
+        """
+        from ..calibrate.active import dof_joint_names
+        from ..twin import _LEKIWI_K_I, _SO101_C_TH, _SO101_K_PWR, _SO101_R_TH, Twin
+
+        robot = self.apply_to(zoo.load(self.robot), previous=previous)
+        n = len(dof_joint_names(robot))
+        battery: dict[str, Any] = {}
+        provenance: tuple[tuple[str, str, str], ...] = ()
+        if self.battery is not None:
+            battery = {
+                "V_oc": self.battery.V_oc,
+                "R_int": self.battery.R_int,
+                "k_i": (_LEKIWI_K_I,) * n,
+            }
+            provenance = (
+                (_BATTERY_RECIPE, _BATTERY_RECIPE_VERSION, self.battery.telemetry_hash),
+            )
+        return Twin(
+            robot,
+            serial=self.serial,
+            C_th=np.full(n, _SO101_C_TH),
+            R_th=np.full(n, _SO101_R_TH),
+            k_pwr=np.full(n, _SO101_K_PWR),
+            T_amb=T_amb,
+            servo_names=tuple(f"servo_{i}" for i in range(n)),
+            provenance=provenance,
+            **battery,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Plain-JSON form (inverse of :meth:`from_dict`)."""
@@ -274,9 +472,11 @@ class CheckupReport:
             "score": dict(self.score),
             "score_formula": self.score_formula,
             "attestation_handle": self.attestation_handle,
+            "unit_handle": self.unit_handle,
             "protocol": self.protocol.to_dict() if self.protocol else None,
             "protocol_hash": self.protocol_hash,
             "passed": self.passed,
+            "unidentified": list(self.unidentified()),
         }
 
     @classmethod
@@ -288,10 +488,11 @@ class CheckupReport:
         CalibrationError
             If the payload's schema field is not :data:`SCHEMA`.
         """
-        if d.get("schema") not in (SCHEMA, SCHEMA_V2, SCHEMA_V1):
+        if d.get("schema") not in (SCHEMA, SCHEMA_V3, SCHEMA_V2, SCHEMA_V1):
             raise CalibrationError(
                 f"CheckupReport.from_dict: unrecognized schema {d.get('schema')!r}; "
-                f"expected {SCHEMA!r} (or the legacy {SCHEMA_V2!r} / {SCHEMA_V1!r})."
+                f"expected {SCHEMA!r} (or the legacy {SCHEMA_V3!r} / {SCHEMA_V2!r} / "
+                f"{SCHEMA_V1!r})."
             )
         joints = tuple(
             JointCheckup(
@@ -309,6 +510,9 @@ class CheckupReport:
                 damping_bias_fraction=j.get("damping_bias_fraction"),
                 pose_feature=j.get("pose_feature"),
                 pose_feature_name=j.get("pose_feature_name", ""),
+                requirement=j.get("requirement"),
+                validation=j.get("validation"),
+                pose_rad=j.get("pose_rad"),
                 friction_ci95=tuple(j["friction_ci95"]) if j["friction_ci95"] else None,
                 held=tuple(j["held"]),
                 held_out=dict(j["held_out"]),
@@ -366,6 +570,7 @@ class CheckupReport:
             mark = "FAIL" if g.level == "fail" else "warn"
             lines.append(f"  [{mark}] {g.scope}: {g.detail}")
         lines.append(f"  attestation: {self.attestation_handle}")
+        lines.append(f"  unit: {self.unit_handle}")
         return "\n".join(lines)
 
 
@@ -426,6 +631,34 @@ def _response_ratio(cap_doc: dict, q: np.ndarray) -> float | None:
     return float(np.ptp(q) / commanded)
 
 
+def _reduction_verdict(
+    red: float, requirement: float | None, label: str, subject: str
+) -> tuple[str, str]:
+    """``(level, detail)`` for a torque-error reduction against the frictionless
+    model: the user's requirement when given (pass or fail), else the built-in
+    pass line with its warn band. ``label`` names the reduction ("held-out
+    torque-error reduction"), ``subject`` what the fit predicts ("held-out
+    torque")."""
+    if requirement is not None:
+        if red >= requirement:
+            return "pass", (
+                f"{label} {red:+.1%} meets the requirement ({requirement:.0%})."
+            )
+        return "fail", (
+            f"{label} {red:+.1%} is below the requirement ({requirement:.0%})."
+        )
+    if red < 0.0:
+        return "fail", (
+            f"fit predicts {subject} WORSE than the frictionless model ({red:+.1%})."
+        )
+    if red < _HELD_OUT_PASS:
+        return "warn", (
+            f"{label} {red:+.1%} is below {_HELD_OUT_PASS:.0%} — the per-unit fit "
+            "adds little on this joint."
+        )
+    return "pass", f"{label} {red:+.1%} vs frictionless baseline."
+
+
 def _joint_gates(j: JointCheckup, reference_damping: float | None) -> list[Gate]:
     """The per-joint gates: fit / held-out / confidence / response / reference."""
     gates: list[Gate] = []
@@ -442,24 +675,12 @@ def _joint_gates(j: JointCheckup, reference_damping: float | None) -> list[Gate]
                 "pose; see the identifiability report.",
             )
         )
-    red = j.held_out.get("reduction", 0.0)
-    if red < 0.0:
-        level, detail = (
-            "fail",
-            f"fit predicts held-out torque WORSE than the frictionless model "
-            f"({red:+.1%}).",
-        )
-    elif red < _HELD_OUT_PASS:
-        level, detail = (
-            "warn",
-            f"held-out torque-error reduction {red:+.1%} is below "
-            f"{_HELD_OUT_PASS:.0%} — the per-unit fit adds little on this joint.",
-        )
-    else:
-        level, detail = (
-            "pass",
-            f"held-out torque-error reduction {red:+.1%} vs frictionless baseline.",
-        )
+    level, detail = _reduction_verdict(
+        j.held_out.get("reduction", 0.0),
+        j.requirement,
+        "held-out torque-error reduction",
+        "held-out torque",
+    )
     gates.append(
         Gate(
             gate="held-out",
@@ -472,6 +693,25 @@ def _joint_gates(j: JointCheckup, reference_damping: float | None) -> list[Gate]
             "moves freely and the calibration offsets are current.",
         )
     )
+    if j.validation is not None:
+        level, detail = _reduction_verdict(
+            float(j.validation["reduction"]),
+            j.requirement,
+            "second-capture torque-error reduction",
+            "the second capture's torque",
+        )
+        gates.append(
+            Gate(
+                gate="second-capture",
+                scope=j.joint,
+                level=level,
+                detail=detail,
+                remedy=""
+                if level == "pass"
+                else "The fit does not carry to other motion: re-capture with an "
+                "excitation closer to how the joint is used, then check again.",
+            )
+        )
     # Judge the *total* interval when the run measured one. Gating on the Wald
     # interval alone passed channels whose real uncertainty was ~4x larger,
     # because least squares does not model capture-length dependence.
@@ -750,6 +990,46 @@ def _uncertainty_fields(robot, capture, result, enabled: bool) -> dict:
     }
 
 
+def _requirements(
+    requirement: float | Mapping[str, float] | None, joints: list[str]
+) -> dict[str, float]:
+    """The pass line per joint, validated (empty when none was given)."""
+    if requirement is None:
+        return {}
+    given = (
+        {str(k): v for k, v in requirement.items()}
+        if isinstance(requirement, Mapping)
+        else {j: requirement for j in joints}
+    )
+    unknown = sorted(set(given) - set(joints))
+    if unknown:
+        raise CalibrationError(
+            f"run_checkup: requirement names joints that were not captured: "
+            f"{unknown}; captured: {joints}."
+        )
+    for joint, value in given.items():
+        if not (np.isfinite(value) and 0.0 <= float(value) < 1.0):
+            raise CalibrationError(
+                f"run_checkup: requirement for {joint!r} is {value!r}; give the "
+                "held-out torque-error reduction to reach as a fraction in [0, 1) "
+                "(0.2 = 20 %)."
+            )
+    return {j: float(v) for j, v in given.items()}
+
+
+def _second_capture(
+    robot: Robot, fit: Any, doc: dict | None, calibration: str | None
+) -> dict[str, Any] | None:
+    """The fit scored on a separately captured trajectory, or None."""
+    if doc is None:
+        return None
+    from ..calibrate import cross_trajectory_validation
+
+    other = load_commanded_capture(doc, robot, calibration=calibration)
+    score = cross_trajectory_validation(robot, fit, other)
+    return {**score, "telemetry_hash": other.source_hash}
+
+
 def run_checkup(
     capture_paths: list[str | Path],
     *,
@@ -760,6 +1040,8 @@ def run_checkup(
     bus_floor_v: float = 11.0,
     now: str | None = None,
     total_uncertainty: bool = True,
+    requirement: float | Mapping[str, float] | None = None,
+    validation: Sequence[str | Path] = (),
 ) -> CheckupReport:
     """Run the full per-unit checkup from on-device capture files.
 
@@ -789,6 +1071,21 @@ def run_checkup(
     now : str | None
         ISO-8601 UTC timestamp override (for reproducible tests); defaults to
         the current time.
+    requirement : float | Mapping[str, float] | None
+        Your pass line: the held-out torque-error reduction against the
+        frictionless model each joint must reach, as a fraction in ``[0, 1)``
+        (``0.2`` = 20 %), one for all joints or per joint. A joint below it
+        fails (no warn band). Joints without one, and every joint when
+        ``None``, are judged by the built-in line (10 %, warn between 0 and
+        10 %). It also judges the second capture.
+    validation : Sequence[str | Path]
+        Separately captured trajectories (``validation_<joint>`` captures,
+        same schema), at most one per joint, each of a joint fitted here. Each
+        is scored with the joint's fit
+        (:func:`~jaxterity.calibrate.cross_trajectory_validation`), recorded
+        on the joint (``JointCheckup.validation``) and judged by a
+        ``"second-capture"`` gate beside the held-out one. They are not part of
+        the pinned protocol.
 
     Returns
     -------
@@ -798,10 +1095,28 @@ def run_checkup(
     Raises
     ------
     CalibrationError
-        If no captures are given or a capture cannot be loaded/fit.
+        If no captures are given, a capture cannot be loaded/fit, a requirement
+        is not a fraction in ``[0, 1)`` or names a joint not captured, or a
+        validation capture's joint is not fitted here (or appears twice).
     """
     if not capture_paths:
         raise CalibrationError("run_checkup: no capture files given.")
+    docs = [json.loads(Path(path).read_text()) for path in capture_paths]
+    fitted_joints = [str(doc.get("joint")) for doc in docs]
+    requirements = _requirements(requirement, fitted_joints)
+    second: dict[str, dict] = {}
+    for path in validation:
+        doc = json.loads(Path(path).read_text())
+        joint = str(doc.get("joint"))
+        if joint not in fitted_joints or joint in second:
+            raise CalibrationError(
+                f"run_checkup: validation capture {Path(path).name!r} is of "
+                f"{joint!r}, which is "
+                + ("given twice" if joint in second else "not among the fitted joints")
+                + f" ({', '.join(fitted_joints)}). Give one validation capture per "
+                "fitted joint."
+            )
+        second[joint] = doc
     # Pin the method before fitting anything: a run whose protocol cannot be
     # read is a run that must not be compared to others (see
     # jaxterity.checkup.protocol).
@@ -816,8 +1131,7 @@ def run_checkup(
     gates: list[Gate] = []
     calibrated_robot = robot
     cal_arg = None if calibration is None else str(calibration)
-    for path in capture_paths:
-        cap_doc = json.loads(Path(path).read_text())
+    for cap_doc in docs:
         cap = load_commanded_capture(cap_doc, robot, calibration=cal_arg)
         res = identify_closed_loop(robot, cap)
         r = res.residuals or {}
@@ -855,6 +1169,13 @@ def run_checkup(
             load_offset=float(r.get("load_offset", 0.0)),
             response_ratio=_response_ratio(cap_doc, cap.q),
             telemetry_hash=res.telemetry_hash,
+            requirement=requirements.get(cap.joint),
+            validation=_second_capture(robot, res, second.get(cap.joint), cal_arg),
+            pose_rad=(
+                {name: float(v) for name, v in zip(cap.dof_names, cap.pose_rad)}
+                if calibration is not None and cap_doc.get("pose_ticks")
+                else None
+            ),
             **_uncertainty_fields(robot, cap, res, total_uncertainty),
             **dict(
                 zip(
@@ -926,7 +1247,35 @@ def run_checkup(
     )
 
 
+def carried_forward(robot: Robot) -> dict[str, str]:
+    """The channels of ``robot`` that were carried forward, not fitted.
+
+    Reads the records :meth:`CheckupReport.apply_to` writes when a recalibration
+    could not identify a channel and kept the previous report's value.
+
+    Args
+    ----
+    robot : Robot
+        A robot built by :meth:`CheckupReport.apply_to` (any robot works; one
+        with nothing carried forward gives an empty dict).
+
+    Returns
+    -------
+    dict[str, str]
+        ``"<joint>.<channel>"`` → the telemetry hash of the capture the carried
+        value was fitted on. A channel carried twice reports the latest record.
+    """
+    prefix = f"{CARRIED_FORWARD_RECIPE}:"
+    return {
+        name.removeprefix(prefix): telemetry
+        for name, _version, telemetry in robot.provenance
+        if name.startswith(prefix)
+    }
+
+
 __all__ = [
+    "CARRIED_FORWARD_RECIPE",
+    "carried_forward",
     "SCHEMA",
     "Gate",
     "JointCheckup",

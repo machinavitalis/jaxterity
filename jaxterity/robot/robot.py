@@ -30,6 +30,7 @@ import enum
 from typing import Callable
 
 import equinox as eqx
+import jax
 import jax.numpy as jnp
 import jaxonomy
 from jaxonomy.framework.leaf_system import LeafSystem
@@ -495,6 +496,130 @@ class Robot(eqx.Module):
             return jnp.concatenate([config_derivative(q, qd), data.qacc])
 
         return f
+
+    def inverse_dynamics(self, q, qd, qdd) -> jnp.ndarray:
+        """The joint torques that realize an acceleration: rigid-body inverse dynamics.
+
+        ``tau = M(q) qdd + C(q, qd) qd + g(q) - qfrc_passive(q, qd)``, with this
+        robot's current parameters: mass matrix, Coriolis/centrifugal and gravity
+        terms (MJX ``qfrc_bias``), less the passive joint forces (damping and
+        springs; so a damped joint's ``tau`` includes ``damping * qd``). Positions
+        and velocities may carry a leading batch axis.
+
+        What it leaves out, and so what happens at a joint limit: MuJoCo treats
+        joint friction loss and joint limits as *constraints*, and their forces
+        are not part of this torque. Inside the limits that is the torque the
+        joints must supply. At or beyond a limit it is still the rigid-body
+        torque — not the torque a MuJoCo simulation would need to reach ``qdd``
+        there, where the limit's constraint force acts too. Use it inside the
+        limits (or subtract the constraint force yourself).
+
+        Args
+        ----
+        q : array-like, shape ``(nq,)`` or ``(batch, nq)``
+            Joint positions (rad; m for slide joints; a free joint's quaternion
+            configuration for a floating base).
+        qd : array-like, shape ``(nv,)`` or ``(batch, nv)``
+            Joint velocities, rad/s (m/s).
+        qdd : array-like, shape ``(nv,)`` or ``(batch, nv)``
+            Joint accelerations, rad/s² (m/s²).
+
+        Returns
+        -------
+        jax.Array, shape ``(nv,)`` or ``(batch, nv)``
+            Generalized force, N·m (N for slide DOFs; a floating base's six
+            unactuated rows are the wrench the base would need).
+
+        Units
+        -----
+        SI throughout (rad, m, s, N·m).
+
+        Examples
+        --------
+        >>> from jaxterity import zoo
+        >>> robot = zoo.load("so100")
+        >>> tau = robot.inverse_dynamics(jnp.zeros(6), jnp.zeros(6), jnp.zeros(6))
+        >>> tau.shape
+        (6,)
+        """
+        q, qd, qdd = (jnp.asarray(x, dtype=float) for x in (q, qd, qdd))
+        fn = _inverse_batch if q.ndim == 2 else _inverse_one
+        return fn(self.mjx_model(), q, qd, qdd)
+
+    def gravity_torque(self, q) -> jnp.ndarray:
+        """The joint torques that hold the robot still at pose ``q`` against gravity.
+
+        ``g(q)``: MJX's bias force at zero velocity (``qfrc_bias``), which at rest
+        is gravity alone — the same as :meth:`inverse_dynamics` at
+        ``qd = qdd = 0`` (passive forces vanish at rest for spring-free joints).
+        It is the torque the actuators supply to hold the pose, the convention
+        of Pinocchio's ``computeGeneralizedGravity``. Positions may carry a
+        leading batch axis.
+
+        At a joint limit: joint limits are MuJoCo constraints and their force is
+        not included, so at or beyond a limit this is still the gravity torque,
+        not what the actuators need while the limit stop also pushes.
+
+        Args
+        ----
+        q : array-like, shape ``(nq,)`` or ``(batch, nq)``
+            Joint positions (rad; m for slide joints).
+
+        Returns
+        -------
+        jax.Array, shape ``(nv,)`` or ``(batch, nv)``
+            Holding torque, N·m (N for slide DOFs).
+
+        Units
+        -----
+        SI throughout (rad, m, N·m).
+
+        Examples
+        --------
+        >>> from jaxterity import zoo
+        >>> robot = zoo.load("so100")
+        >>> robot.gravity_torque(jnp.zeros(6)).shape
+        (6,)
+        """
+        q = jnp.asarray(q, dtype=float)
+        fn = _gravity_batch if q.ndim == 2 else _gravity_one
+        return fn(self.mjx_model(), q)
+
+    def mjx_model(self):
+        """This robot lowered to an MJX model, its current parameters baked in.
+
+        The ``model`` argument of :mod:`jaxterity.wbc` (``WBCSolver`` tasks,
+        ``contact_jacobian``, ``solve_whole_body``). Compiled from
+        :meth:`to_mjcf` on every call: build it once and reuse it.
+
+        Returns
+        -------
+        mujoco.mjx.Model
+            The compiled model.
+        """
+        mujoco, mjx = _lazy_mjx()
+        return mjx.put_model(mujoco.MjModel.from_xml_string(self.to_mjcf()))
+
+
+def _inverse_dynamics(model, q, qd, qdd):
+    """``M qdd + qfrc_bias - qfrc_passive`` at one state (Robot.inverse_dynamics)."""
+    _, mjx = _lazy_mjx()
+    data = mjx.forward(model, mjx.make_data(model).replace(qpos=q, qvel=qd))
+    return mjx.full_m(model, data) @ qdd + data.qfrc_bias - data.qfrc_passive
+
+
+def _gravity(model, q):
+    """``qfrc_bias`` at rest: the gravity torque (see Robot.gravity_torque)."""
+    _, mjx = _lazy_mjx()
+    data = mjx.make_data(model).replace(qpos=q, qvel=jnp.zeros(model.nv))
+    return mjx.forward(model, data).qfrc_bias
+
+
+# Compiled once per model structure; the model's arrays are traced arguments.
+_inverse_one = jax.jit(_inverse_dynamics)
+_inverse_batch = jax.jit(jax.vmap(_inverse_dynamics, in_axes=(None, 0, 0, 0)))
+_gravity_one = jax.jit(_gravity)
+_gravity_batch = jax.jit(jax.vmap(_gravity, in_axes=(None, 0)))
 
 
 #: Identifiable joint field → the per-DOF MJX model array it is threaded into.

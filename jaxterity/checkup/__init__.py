@@ -27,10 +27,12 @@ from .html import render_report_html
 from .plan import (
     PLAN_SCHEMA,
     PLAN_SCHEMA_V1,
+    REFERENCE_TORQUE_NOISE_NM,
     CapturePlan,
     PlanEntry,
     build_capture_plan,
     plan_information,
+    predicted_half_width,
     validate_capture_motion,
 )
 from .probe import (
@@ -49,11 +51,13 @@ from .protocol import (
     capture_protocol,
 )
 from .report import (
+    CARRIED_FORWARD_RECIPE,
     SCHEMA,
     BatteryCheckup,
     CheckupReport,
     Gate,
     JointCheckup,
+    carried_forward,
     run_checkup,
 )
 from .stability import (
@@ -63,7 +67,7 @@ from .stability import (
     StabilityReport,
     zmp_margins,
 )
-from .store import CheckupStore
+from .store import CheckupStore, DriftAlert
 from .uncertainty import (
     BIAS_DOMINANT_FRACTION,
     CONFIDENCE_RELATIVE_LIMIT,
@@ -86,6 +90,8 @@ __all__ = [
     "LEKIWI_BASE",
     "PLAN_SCHEMA",
     "PLAN_SCHEMA_V1",
+    "REFERENCE_TORQUE_NOISE_NM",
+    "predicted_half_width",
     "POSE_TOLERANCE_TICKS",
     "PROTOCOL_SCHEMA",
     "BatteryProtocol",
@@ -118,11 +124,14 @@ __all__ = [
     "fit_stability",
     "segment_identifiability",
     "SCHEMA",
+    "CARRIED_FORWARD_RECIPE",
+    "carried_forward",
     "BaseProfile",
     "BatteryCheckup",
     "CapturePlan",
     "CheckupReport",
     "CheckupStore",
+    "DriftAlert",
     "Gate",
     "JointCheckup",
     "PlanEntry",

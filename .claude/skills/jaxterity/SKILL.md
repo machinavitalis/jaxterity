@@ -146,10 +146,10 @@ works on a Jaxterity-produced diagram.
 ```python
 from jaxterity.wbc import (
     PostureTask, EndEffectorTask, WBCSolver, solve_whole_body,
-    contact_jacobian, inverse_dynamics,
+    contact_jacobian,
 )
 
-model = calibrated_robot.build_system()._mjx_model
+model = calibrated_robot.mjx_model()   # build once, reuse
 
 # Tasks are frozen dataclasses; Cartesian tasks take closures over q so the
 # kinematics recompute per tick. Weights set a soft hierarchy (10x weight
@@ -167,7 +167,10 @@ tasks = (
 
 # Kinematic solve: best qdd for the task stack.
 qdd = WBCSolver(tasks=tasks).solve(q, qd, n_dof=model.nv)
-tau = inverse_dynamics(model, q, qd, qdd)   # fixed-base torque command
+tau = calibrated_robot.inverse_dynamics(q, qd, qdd)   # fixed-base torque command
+hold = calibrated_robot.gravity_torque(q)             # the torque that holds q
+# Both are rigid-body torques (damping included; friction loss and joint-limit
+# forces, MuJoCo constraints, are not): use them inside the joint limits.
 
 # Dynamics-consistent solve (floating base / contacts): qdd, contact
 # forces, and realizable torques in one QP — see jaxterity.wbc.dynamics.
@@ -247,8 +250,11 @@ literature and the rest of the robotics ecosystem.
   or access named fields.
 - **Mutate a `Robot`.** Always return a new one (`robot.with_...`).
 - **Compare simulated and real trajectories without a parity report.**
-  Use `parity_report`. It will tell you which parameter is the
-  likely culprit.
+  Use `parity_report`: RMS and peak error per signal, and with `time=`,
+  `bands=` (and `sim_time=` for a model on its own time base) each signal's
+  error against its band and the first time it leaves it. It names a likely
+  culprit parameter only when you pass `sensitivities=` (the parameter
+  Jacobian of each compared signal); it does not compute them.
 - **Bypass the attestation handle for deployment.** Jaxility
   will refuse a `CalibratedRobot` without a valid handle.
 - **Use bare arrays for poses on public APIs.** Use `FramedQuantity`.
@@ -453,6 +459,88 @@ enrollment.twin_handle        # loaded unit != empty unit
 under the prior's heaviest object — re-pose, don't probe slower (speed moves
 the margin under 1 mm from a tucked pose; the pose moves it tens of mm).
 Worked end to end in `examples/scene_enrollment_lekiwi.py`.
+
+## A physical unit's life — checkup to drift alert
+
+One unit (serial `LK-0001`, an SO-101 arm on a LeKiwi base) from its captures to
+a drift alert, with no hand code between the calls. Every line runs
+from a checkout on the committed real captures (`test/calibrate/data/lekiwi/`);
+`examples/unit_life_so101.py` does the same end to end, with a log replayed
+against a model. A capture is a replay of a file: nothing drives a servo bus.
+
+```python
+import json, pathlib, tempfile
+from jaxterity import zoo
+from jaxterity.calibrate import compare_fits, load_commanded_capture
+from jaxterity.checkup import (CheckupReport, CheckupStore, build_capture_plan,
+                               carried_forward, run_checkup)
+from jaxterity.checkup.stability import LEKIWI_BASE
+from jaxterity.twin import lekiwi_twin, twin_staleness
+
+d = pathlib.Path("test/calibrate/data/lekiwi")
+cal = d / "calibration_final.json"
+joints = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
+robot = zoo.load("so100")                      # the frictionless baseline the checkup fits on
+
+# 1. Plan the captures: tip-over-vetted amplitudes and the 95 % interval each will give.
+home = {"shoulder_pan": 1.916, "shoulder_lift": -0.8311, "elbow_flex": -1.5417}
+plan = build_capture_plan(robot, str(cal), serial="LK-0001", base=LEKIWI_BASE, pose_rad=home)
+widths = plan.entries[0].predicted_half_width  # {"<joint>.damping": ..., "<joint>.friction": ...}
+
+# 2. Check the unit up against YOUR pass line, on the held-out tail and a second capture.
+card = run_checkup([d / f"commanded_{j}.json" for j in joints], serial="LK-0001",
+                   calibration=cal, battery_trace=d / "aggregate_load_trace.json",
+                   requirement=0.10,           # held-out torque-error reduction, per joint or one for all
+                   validation=[d / "validation_shoulder_pan.json", d / "validation_elbow_flex.json"])
+assert card.passed                             # gates "held-out" and "second-capture" per joint
+store = CheckupStore(tempfile.mkdtemp())       # serial-keyed, append-only
+store.save(card)
+
+# 3. Bind the fit to the unit: its twin, and a handle over serial + robot + battery fit.
+unit = card.twin()                             # unit.serial == "LK-0001"
+handle = card.unit_handle                      # two serials, two handles
+
+# 4. Compare a log with a model: parity_report(model, log, time=log.t, sim_time=model_t,
+#    bands={"q": ..., "qd": ...}, dwell=0.25).first_exceedance names when they part, per
+#    signal; the loader keeps the servo's speed (load_commanded_capture(...).qd_measured).
+
+# 5. Recalibrate from new captures, review both fits on the same window, keep the old one.
+new = run_checkup([d / "validation_shoulder_pan.json", d / "validation_elbow_flex.json"],
+                  serial="LK-0001", calibration=cal)
+standing = card.apply_to(robot)
+field = load_commanded_capture(d / "validation_shoulder_pan.json", standing, calibration=cal)
+review = compare_fits(standing, {"old": card, "new": new}, field)   # last 30 %, same window
+print(review.summary())                        # each fit's error per joint, and the better one
+store.save(new)                                # run 1 stays as it was
+recal = new.apply_to(robot, previous=card)     # what `new` could not identify keeps the old value
+print(new.unidentified(), carried_forward(recal))   # ('elbow_flex.friction',) and where it came from
+# zoo.recalibrate(name, captures, recipe="closed_loop") keeps the fit it replaces, under its handle.
+
+# 6. Is an earlier verdict (made on the reference twin) still current for this unit?
+reference = lekiwi_twin("LK-0001")
+status = twin_staleness(reference.attestation_handle, unit, history=[reference], rtol=1e-3)
+print(status.summary())                        # identity changed, nothing moved beyond 0.1 %
+
+# 7. Drift with an alert that knows a pose from wear (the committed pair: one protocol, twice).
+pair = CheckupStore(tempfile.mkdtemp())
+for s in ("a", "b"):
+    pair.save(CheckupReport.from_dict(json.loads(
+        pathlib.Path(f"test/checkup/data/lk0001_v2_session_{s}.json").read_text())))
+for alert in pair.alerts("LK-0001", {"damping": 0.30}, calibration=cal):
+    print(alert.summary())                     # shoulder_pan +229 %: follows the pose, not wear
+```
+
+8. **A prior on a new unit's friction**: `identify_closed_loop(robot, capture,
+   prior=GaussianPrior(keys, mean, covariance))` (`jaxterity.calibrate`) fits
+   the joint's damping and friction as the Gaussian posterior given the capture,
+   e.g. with a prior pooled from earlier fits of the same model; a vague prior
+   leaves the fit as it was. Checked on simulated units only
+   (`calibrate.simulate_commanded_capture`).
+
+What the checkup does not measure: thermal parameters (the twin keeps the
+representative defaults) and backlash on the card. The predicted widths do not
+predict bias: where the noise is large against a joint's torque signal the fit
+reads low and spreads less than predicted (see `checkup.predicted_half_width`).
 
 ## The oracle — ask this unit's physics a question (C-130)
 
