@@ -56,13 +56,12 @@ if TYPE_CHECKING:
 #: on this hardware — the Wald interval understated by ~4x and shoulder_pan's
 #: damping moved 3.29x with pose alone — so a report that omits them is a
 #: quantified claim that is wrong, not merely an incomplete one.
-#: v4 adds what a user brings to the card and what a later reader needs: the
-#: user's pass line per joint (``requirement``), the score on a separately
-#: captured trajectory (``validation``), and the held pose itself (``pose_rad``),
-#: so pose attribution does not depend on a scalar feature alone. A v3 report
-#: reads back with all three empty.
-SCHEMA = "jaxterity-checkup-v4"
-SCHEMA_V3 = "jaxterity-checkup-v3"
+#: v3 has since gained optional fields, without a new version id: the user's pass
+#: line per joint (``requirement``), the score on a separately captured
+#: trajectory (``validation``), the held pose itself (``pose_rad``), and, in the
+#: JSON, ``unit_handle`` and ``unidentified``. A reader ignores the keys it does
+#: not know, and a report without them loads with the fields empty.
+SCHEMA = "jaxterity-checkup-v3"
 SCHEMA_V2 = "jaxterity-checkup-v2"
 SCHEMA_V1 = "jaxterity-checkup-v1"
 SCORE_FORMULA_VERSION = "1"
@@ -488,11 +487,10 @@ class CheckupReport:
         CalibrationError
             If the payload's schema field is not :data:`SCHEMA`.
         """
-        if d.get("schema") not in (SCHEMA, SCHEMA_V3, SCHEMA_V2, SCHEMA_V1):
+        if d.get("schema") not in (SCHEMA, SCHEMA_V2, SCHEMA_V1):
             raise CalibrationError(
                 f"CheckupReport.from_dict: unrecognized schema {d.get('schema')!r}; "
-                f"expected {SCHEMA!r} (or the legacy {SCHEMA_V3!r} / {SCHEMA_V2!r} / "
-                f"{SCHEMA_V1!r})."
+                f"expected {SCHEMA!r} (or the legacy {SCHEMA_V2!r} / {SCHEMA_V1!r})."
             )
         joints = tuple(
             JointCheckup(

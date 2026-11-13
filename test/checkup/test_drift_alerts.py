@@ -129,7 +129,7 @@ def test_new_cards_record_the_held_pose_and_attribute_without_a_calibration(tmp_
             now=now,
             total_uncertainty=False,
         )
-        assert card.schema == "jaxterity-checkup-v4"
+        assert card.schema == "jaxterity-checkup-v3"
         for j in card.joints:
             assert j.pose_rad is not None and len(j.pose_rad) == 6
             assert j.pose_feature is not None
@@ -140,7 +140,7 @@ def test_new_cards_record_the_held_pose_and_attribute_without_a_calibration(tmp_
     assert restored.joints[0].pose_rad == card.joints[0].pose_rad
 
 
-def test_a_v3_card_still_loads_without_the_new_fields():
+def test_a_card_without_the_new_fields_still_loads():
     card = run_checkup(
         [_LEKIWI / "commanded_shoulder_pan.json"],
         serial="LK-0001",
@@ -149,10 +149,13 @@ def test_a_v3_card_still_loads_without_the_new_fields():
         total_uncertainty=False,
     )
     doc = card.to_dict()
-    doc["schema"] = "jaxterity-checkup-v3"
+    for key in ("unit_handle", "unidentified"):
+        del doc[key]
     for joint in doc["joints"]:
         for key in ("requirement", "validation", "pose_rad"):
             del joint[key]
     old = CheckupReport.from_dict(doc)
     assert old.schema == "jaxterity-checkup-v3"
     assert old.joints[0].pose_rad is None and old.joints[0].requirement is None
+    assert old.joints[0].validation is None
+    assert old.unit_handle == card.unit_handle  # derived, so an old card has one

@@ -37,7 +37,7 @@ def report():
 
 
 def test_the_schema_is_current(report):
-    assert report.schema == SCHEMA == "jaxterity-checkup-v4"
+    assert report.schema == SCHEMA == "jaxterity-checkup-v3"
 
 
 def test_every_joint_carries_a_total_interval_wider_than_its_wald_one(report):

@@ -62,6 +62,9 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   (`explained_by_pose`). `pose_attribution(serial, calibration=...)` attributes
   cards recorded without a pose feature from their pinned held pose.
 - **Checkup cards record the held pose**: `JointCheckup.pose_rad`, rad by joint.
+- **Checkup reports gain optional fields, and stay schema v3**: per joint
+  `requirement`, `validation` and `pose_rad`, and `unit_handle` and
+  `unidentified` in the JSON. Reports without them load with the fields empty.
 - **A capture plan predicts each capture's interval widths**: every joint entry
   carries `predicted_half_width` (95 %, damping and friction) at `noise_nm`, by
   default the reference unit's measured fit residual per joint
@@ -87,10 +90,6 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ### Changed
 
-- **Checkup reports are schema `jaxterity-checkup-v4`**: new per-joint
-  `requirement`, `validation` and `pose_rad` fields, and `unit_handle` and
-  `unidentified` in the JSON. v3, v2 and v1 reports still load, with the new
-  fields empty.
 - **`identify_closed_loop` fits a joint's whole friction, whatever the robot
   carries**: its `{joint}.damping` / `{joint}.friction` are total values, so
   recalibrating a calibrated robot lands on the frictionless fit's values instead
