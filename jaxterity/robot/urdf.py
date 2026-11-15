@@ -14,13 +14,20 @@ silently. ``to_urdf`` writes a robot back out (semantic round-trip).
 A small stdlib (``xml.etree``) parser is used deliberately — the subset is
 narrow and this keeps URDF import dependency-free (no trimesh/networkx pull-in).
 Mesh geometry is kept as an opaque handle (the source filename), not loaded.
+
+``from_urdf_bytes`` is the form for a file someone else uploaded: it takes the
+file's bytes, reads nothing from disk, refuses entities and any mesh or texture
+``filename`` that leaves the upload, and bounds what it reads
+(:mod:`jaxterity.robot.upload`).
 """
 
 from __future__ import annotations
 
 import math
+import posixpath
 import warnings
 import xml.etree.ElementTree as ET
+from typing import Mapping
 
 import jax.numpy as jnp
 import numpy as np
@@ -29,6 +36,7 @@ from ..errors import JaxterityError
 from .frame import Frame, FramedQuantity, Position, Transform
 from .robot import Robot
 from .structure import Joint, JointLimits, JointType, Link
+from .upload import UploadError, UploadLimits, _place, _Upload
 
 _URDF_JOINT_TYPE = {
     "revolute": JointType.REVOLUTE,
@@ -216,13 +224,98 @@ def from_urdf(path) -> Robot:
         raise JaxterityError(
             f"Expected a URDF <robot> root element, got <{root.tag}> in {path}."
         )
+    return _robot_from_root(root, str(path))
+
+
+def _robot_from_root(root: ET.Element, source: str) -> Robot:
     links = tuple(_parse_link(e) for e in root.findall("link"))
     joints = tuple(
         j for j in (_parse_joint(e) for e in root.findall("joint")) if j is not None
     )
     return Robot(
-        links=links, joints=joints, name=root.get("name", "robot"), source=str(path)
+        links=links, joints=joints, name=root.get("name", "robot"), source=source
     )
+
+
+def from_urdf_bytes(
+    data: bytes,
+    members: Mapping[str, bytes] | None = None,
+    *,
+    filename: str = "robot.urdf",
+    limits: UploadLimits | None = None,
+) -> Robot:
+    """Parse an uploaded URDF's bytes into a :class:`~jaxterity.robot.Robot`.
+
+    The form of :func:`from_urdf` for a file someone else uploaded: it reads the
+    given bytes and nothing else. A DTD entity (internal or external) is refused,
+    the document is bounded in size, element count and depth, and every
+    ``filename`` (a mesh or a texture) must stay inside the upload: a relative
+    path that does not climb past the upload's root, or a ``package://`` URI
+    whose path does not. Meshes are never loaded; each stays an opaque handle
+    (its ``filename`` as written) on :attr:`Link.visual` / :attr:`Link.collision`,
+    whether or not it is one of ``members``. The robot is the one
+    :func:`from_urdf` builds from the same file, with ``source`` set to
+    ``"upload:<filename>"``.
+
+    Args
+    ----
+    data : bytes
+        The URDF file's bytes.
+    members : Mapping[str, bytes] | None
+        The upload's other files by their path inside it (e.g. its meshes, from
+        :func:`~jaxterity.robot.read_archive`). Only checked against the bounds:
+        URDF import reads no geometry.
+    filename : str
+        The URDF's path inside the upload; relative mesh paths resolve from its
+        directory, and refusals name it.
+    limits : UploadLimits | None
+        The bounds (default :class:`~jaxterity.robot.UploadLimits`).
+
+    Returns
+    -------
+    Robot
+        An uncalibrated robot, as :func:`from_urdf` returns.
+
+    Raises
+    ------
+    UploadError
+        With a ``reason`` and a ``place`` (``file:line <element ...>``):
+        ``"outside-upload"``, ``"entity-declaration"``, ``"external-entity"``,
+        ``"not-well-formed"``, ``"not-a-model"``, or a bound.
+
+    Units / Frame
+    -------------
+    As :func:`from_urdf`: SI, taken as-is; joint-origin ``rpy`` to a rotation.
+
+    Examples
+    --------
+    >>> from importlib.resources import files
+    >>> data = (files("jaxterity.zoo.so100") / "so101.urdf").read_bytes()
+    >>> robot = from_urdf_bytes(data, filename="so101.urdf")
+    >>> robot.source
+    'upload:so101.urdf'
+    """
+    upload = _Upload(data, members, filename, limits)
+    root, places = upload.parse(upload.data, upload.main)
+    if root.tag != "robot":
+        raise UploadError(
+            "not-a-model",
+            places.get(id(root), upload.main),
+            f"expected a URDF <robot> root element, got <{root.tag}>.",
+        )
+    base = posixpath.dirname(upload.main)
+    for el in root.iter():
+        ref = el.get("filename")
+        if ref is None:
+            continue
+        place = _place(places.get(id(el), upload.main), el, "filename")
+        if ref.startswith("package://"):
+            # A ROS package URI names no file of this machine's; its path must
+            # still not climb out of the package.
+            upload.resolve("", ref[len("package://") :], place)
+        else:
+            upload.resolve(base, ref, place)
+    return _robot_from_root(root, f"upload:{upload.main}")
 
 
 def to_urdf(robot: Robot, path) -> None:
@@ -290,4 +383,4 @@ def _urdf_type_name(jtype: JointType) -> str:
     raise JaxterityError(f"No URDF name for joint type {jtype!r}.")
 
 
-__all__ = ["from_urdf", "to_urdf", "UrdfWarning"]
+__all__ = ["from_urdf", "from_urdf_bytes", "to_urdf", "UrdfWarning"]

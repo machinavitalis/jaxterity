@@ -82,6 +82,18 @@ robot = from_urdf("path/to/robot.urdf")
 # per joint; default sensors are IdealEncoder per joint.
 ```
 
+A file someone else uploaded is read by its bytes form, which reads nothing
+outside the upload and refuses, as an `UploadError` with a `reason` and a
+`place`, whatever would:
+
+```python
+from jaxterity.robot import from_mjcf_bytes, from_urdf_bytes, read_archive
+
+members = read_archive(zip_bytes)  # or {"meshes/arm.stl": b"...", ...}
+robot = from_mjcf_bytes(members["scene.xml"], members, filename="scene.xml")
+robot = from_urdf_bytes(urdf_bytes, filename="arm.urdf")
+```
+
 ### Attaching realistic actuators and sensors
 
 ```python

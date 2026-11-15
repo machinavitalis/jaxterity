@@ -458,6 +458,23 @@ Each entry has the same shape:
 - **Workaround**: pass declared limits for quantities the sheet lacks; use
   `preflight`/`SafetyMonitor` for rollout-grade verdicts.
 
+### Robot files from an untrusted upload
+
+- **Area**: `jaxterity.robot.from_urdf_bytes`, `from_mjcf_bytes`, `read_archive`
+- **Status**: known limitation
+- **What works**: the bytes forms read only the bytes and members given; a
+  reference that leaves the upload, DTD entities, MuJoCo plugins and attached
+  sub-models are refused before MuJoCo sees the model, and every read is
+  bounded (`UploadLimits`).
+- **What doesn't**: the content of a mesh or texture member is not vetted:
+  MuJoCo's own decoders parse it. A URDF's xacro is not expanded, and a mesh
+  that is not a member is left out rather than drawn. `from_urdf` and
+  `from_mjcf` (the path forms) follow includes and directories on disk, as
+  before, and are for files you trust.
+- **Workaround**: run the read in a process of its own when the members come
+  from someone you do not trust, and keep `UploadLimits` as tight as your
+  robots allow.
+
 ### Attestation handle version is not carried in the handle string
 
 - **Area**: `Robot.attestation_handle`, `Twin.attestation_handle`,

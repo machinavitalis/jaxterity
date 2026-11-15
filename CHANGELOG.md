@@ -6,6 +6,13 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **Robot files from an untrusted upload**: `robot.from_urdf_bytes(data, members,
+  filename=...)` and `robot.from_mjcf_bytes(...)` read a file's bytes and its
+  upload's members and nothing else; an include, asset directory or file, or
+  mesh filename that leaves the upload, DTD entities and MuJoCo plugins are
+  refused as an `UploadError` with its `reason` and `place`, and size, members,
+  elements and depth are bounded (`UploadLimits`). `robot.read_archive` reads a
+  zip's members within the same bounds. The path forms are unchanged.
 - **A checkup report binds its fit onto a robot**: `CheckupReport.apply_to(robot)`
   sets each joint's fitted damping and friction (`CheckupReport.fitted()`) and
   the fit's provenance; on the baseline it reproduces the report's

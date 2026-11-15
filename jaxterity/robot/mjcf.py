@@ -11,12 +11,18 @@ turns it into a differentiable JAX model.
 Scope: kinematic trees with revolute / continuous / prismatic / fixed
 joints, optionally on a single floating base (one ``FLOATING`` joint → a MuJoCo
 ``<freejoint>``). Planar joints and multi-root models raise a clear error.
+
+Import goes the other way: ``from_mjcf(path)`` for a file you trust, and
+``from_mjcf_bytes`` for one someone else uploaded, which reads only the upload's
+own files and bounds what it reads (:mod:`jaxterity.robot.upload`).
 """
 
 from __future__ import annotations
 
+import posixpath
 import warnings
-from typing import TYPE_CHECKING
+import xml.etree.ElementTree as ET
+from typing import TYPE_CHECKING, Mapping
 
 import jax.numpy as jnp
 import numpy as np
@@ -24,6 +30,7 @@ import numpy as np
 from ..errors import JaxterityError
 from .frame import Frame, FramedQuantity, Position, Transform
 from .structure import CollisionGeom, Joint, JointLimits, JointType, Link
+from .upload import UploadError, UploadLimits, _place, _Upload
 
 if TYPE_CHECKING:
     from .robot import Robot
@@ -354,9 +361,15 @@ def from_mjcf(path) -> "Robot":
     """
     import mujoco
 
+    return _robot_from_model(mujoco.MjModel.from_xml_path(str(path)), str(path))
+
+
+def _robot_from_model(m, source: str) -> "Robot":
+    """Read a compiled ``MjModel``'s kinematic tree into a ``Robot``."""
+    import mujoco
+
     from .robot import Robot
 
-    m = mujoco.MjModel.from_xml_path(str(path))
     mj_type = {
         int(mujoco.mjtJoint.mjJNT_HINGE): None,  # REVOLUTE/CONTINUOUS by jnt_limited
         int(mujoco.mjtJoint.mjJNT_SLIDE): JointType.PRISMATIC,
@@ -405,7 +418,7 @@ def from_mjcf(path) -> "Robot":
                     f"MJCF joint {m.joint(j).name!r} has unsupported type "
                     f"(free/ball); skipping it.",
                     MjcfWarning,
-                    stacklevel=2,
+                    stacklevel=3,
                 )
                 continue
             dof = int(m.jnt_dofadr[j])
@@ -430,8 +443,266 @@ def from_mjcf(path) -> "Robot":
         links=tuple(links),
         joints=tuple(joints),
         name=m.names.split(b"\x00")[0].decode() or "robot",
-        source=str(path),
+        source=source,
     )
+
+
+#: Elements an upload may not carry: a MuJoCo plugin runs compiled code, and an
+#: attached sub-model is a second model resolved outside this guard.
+_REFUSED_ELEMENTS = ("extension", "plugin", "model", "attach")
+_DIR_ATTRIBUTES = ("meshdir", "texturedir", "assetdir")
+
+
+def from_mjcf_bytes(
+    data: bytes,
+    members: Mapping[str, bytes] | None = None,
+    *,
+    filename: str = "model.xml",
+    limits: UploadLimits | None = None,
+) -> "Robot":
+    """Parse an uploaded MJCF's bytes (and its upload's files) into a ``Robot``.
+
+    The form of :func:`from_mjcf` for a file someone else uploaded: it reads the
+    given bytes and ``members`` and nothing else. Every ``<include>`` must name
+    a member and is put in place before MuJoCo sees the model; ``meshdir`` /
+    ``texturedir`` / ``assetdir`` and every asset ``file`` must stay inside the
+    upload, and each file is handed to MuJoCo from ``members`` under its path in
+    the upload, so MuJoCo opens nothing on disk. DTD entities, MuJoCo plugins
+    and attached sub-models are refused, and the upload is bounded (size,
+    members, elements, depth). A mesh whose file is not a member stays an opaque
+    handle: its asset and the geoms and sites drawing it are left out, with an
+    :class:`MjcfWarning`, unless a body's inertia would come from such a geom.
+    With every file present the robot is the one :func:`from_mjcf` builds from
+    the same files on disk, with ``source`` set to ``"upload:<filename>"``.
+
+    Args
+    ----
+    data : bytes
+        The main MJCF file's bytes.
+    members : Mapping[str, bytes] | None
+        The upload's other files by their path inside it: included MJCF files,
+        meshes, textures (e.g. from :func:`~jaxterity.robot.read_archive`).
+    filename : str
+        The main file's path inside the upload. Includes and asset directories
+        resolve from its directory, as MuJoCo resolves them from the model's.
+    limits : UploadLimits | None
+        The bounds (default :class:`~jaxterity.robot.UploadLimits`).
+
+    Returns
+    -------
+    Robot
+        An uncalibrated robot, as :func:`from_mjcf` returns.
+
+    Raises
+    ------
+    UploadError
+        With a ``reason`` and a ``place`` (``file:line <element ...>``):
+        ``"outside-upload"``, ``"not-in-upload"``, ``"repeated-include"``,
+        ``"entity-declaration"``, ``"external-entity"``, ``"not-well-formed"``,
+        ``"not-a-model"``, ``"unsupported-element"``,
+        ``"mesh-needed-for-inertia"``, ``"mujoco-refused"`` (MuJoCo's own
+        compiler message), or a bound.
+
+    Units / Frame
+    -------------
+    As :func:`from_mjcf`: SI, angles per the model's ``compiler``; inertia as a
+    full 3x3 tensor in the link body frame.
+
+    Examples
+    --------
+    >>> xml = b'''<mujoco model="pendulum"><worldbody><body name="base">
+    ...   <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+    ...   <body name="bob"><joint name="pivot" type="hinge" axis="0 1 0"/>
+    ...     <inertial pos="0 0 -0.5" mass="1" diaginertia="0.1 0.1 0.1"/>
+    ...   </body></body></worldbody></mujoco>'''
+    >>> robot = from_mjcf_bytes(xml)
+    >>> [j.name for j in robot.joints]
+    ['pivot']
+    """
+    import mujoco
+
+    upload = _Upload(data, members, filename, limits)
+    root, places = upload.parse(upload.data, upload.main)
+    model_dir = posixpath.dirname(upload.main)
+    if root.tag != "mujoco":
+        raise UploadError(
+            "not-a-model",
+            places.get(id(root), upload.main),
+            f"expected an MJCF <mujoco> root element, got <{root.tag}>.",
+        )
+    _put_includes_in_place(root, places, upload, model_dir)
+    upload.check_depth(root, upload.main)
+    for el in root.iter():
+        if el.tag in _REFUSED_ELEMENTS:
+            raise UploadError(
+                "unsupported-element",
+                _place(places.get(id(el), upload.main), el),
+                f"<{el.tag}> is not read from an upload: a MuJoCo plugin runs "
+                "compiled code and an attached model is resolved outside the upload.",
+            )
+    assets, opaque = _confine_assets(root, places, upload, model_dir)
+    try:
+        model = mujoco.MjModel.from_xml_string(
+            ET.tostring(root, encoding="unicode"), assets=assets
+        )
+    except ValueError as exc:
+        raise UploadError("mujoco-refused", upload.main, str(exc).strip()) from None
+    for mesh, ref in opaque:
+        warnings.warn(
+            f"MJCF mesh {mesh!r} ({ref!r}) is not in the upload: kept as an opaque "
+            "handle, not loaded; the geoms and sites drawing it are left out.",
+            MjcfWarning,
+            stacklevel=2,
+        )
+    return _robot_from_model(model, f"upload:{upload.main}")
+
+
+def _put_includes_in_place(
+    root: ET.Element, places: dict[int, str], upload: _Upload, model_dir: str
+) -> None:
+    """Replace each ``<include>`` by its member's children, as MuJoCo does."""
+    included: set[str] = set()
+    while True:
+        includes = list(root.iter("include"))
+        if not includes:
+            return
+        parents = {id(child): parent for parent in root.iter() for child in parent}
+        for inc in includes:
+            place = _place(places.get(id(inc), upload.main), inc, "file")
+            ref = inc.get("file")
+            if ref is None:
+                raise UploadError(
+                    "not-in-upload", place, "an <include> without a file."
+                )
+            key = upload.resolve(model_dir, ref, place)
+            if key in included:
+                raise UploadError(
+                    "repeated-include", place, f"{key!r} is already included."
+                )
+            if key not in upload.members:
+                raise UploadError(
+                    "not-in-upload",
+                    place,
+                    f"{key!r} is not one of the upload's "
+                    "files. Fix: upload the included file with the model.",
+                )
+            included.add(key)
+            sub, sub_places = upload.parse(upload.members[key], key)
+            if sub.tag != "mujoco":
+                raise UploadError(
+                    "not-a-model",
+                    sub_places.get(id(sub), key),
+                    f"an included file's root is <mujoco>, not <{sub.tag}>.",
+                )
+            places.update(sub_places)
+            parent = parents[id(inc)]
+            at = list(parent).index(inc)
+            parent.remove(inc)
+            for offset, child in enumerate(list(sub)):
+                parent.insert(at + offset, child)
+
+
+def _confine_assets(
+    root: ET.Element, places: dict[int, str], upload: _Upload, model_dir: str
+) -> tuple[dict[str, bytes], list[tuple[str, str]]]:
+    """Point every asset file at its member, or drop an absent mesh; the files.
+
+    Returns the files MuJoCo is handed (``{member path: bytes}``) and the meshes
+    kept as opaque handles (``(name, file)``). The directory attributes are
+    resolved here and removed, so MuJoCo combines no path of its own.
+    """
+    dirs: dict[str, str | None] = dict.fromkeys(_DIR_ATTRIBUTES)
+    strip = False
+    inertia_from_geom = "auto"
+    for compiler in root.iter("compiler"):
+        where = places.get(id(compiler), upload.main)
+        for attr in _DIR_ATTRIBUTES:
+            if attr in compiler.attrib:
+                value = compiler.attrib[attr]
+                upload.resolve(model_dir, value or ".", _place(where, compiler, attr))
+                dirs[attr] = value
+        if "strippath" in compiler.attrib:
+            strip = compiler.attrib["strippath"] == "true"
+        inertia_from_geom = compiler.attrib.get("inertiafromgeom", inertia_from_geom)
+    mesh_dir = dirs["meshdir"] if dirs["meshdir"] is not None else dirs["assetdir"]
+    texture_dir = (
+        dirs["texturedir"] if dirs["texturedir"] is not None else dirs["assetdir"]
+    )
+    parents = {id(child): parent for parent in root.iter() for child in parent}
+    assets: dict[str, bytes] = {}
+    absent: dict[str, str] = {}
+    for el in list(root.iter()):
+        for attr in [a for a in el.attrib if a.startswith("file")]:
+            ref = el.attrib[attr]
+            place = _place(places.get(id(el), upload.main), el, attr)
+            upload.resolve(model_dir, ref, place)  # refuse what leaves, as written
+            name = posixpath.basename(ref.replace("\\", "/")) if strip else ref
+            folder = texture_dir if el.tag == "texture" else mesh_dir
+            key = upload.resolve(posixpath.join(model_dir, folder or ""), name, place)
+            if key in upload.members:
+                el.set(attr, key)
+                assets[key] = upload.members[key]
+                continue
+            parent = parents.get(id(el))
+            if el.tag == "mesh" and parent is not None and parent.tag == "asset":
+                stem = posixpath.splitext(posixpath.basename(ref.replace("\\", "/")))
+                absent[el.get("name") or stem[0]] = ref
+                parent.remove(el)
+                continue
+            raise UploadError(
+                "not-in-upload",
+                place,
+                f"{key!r} is not one of the upload's files. "
+                "Fix: upload it with the model.",
+            )
+    for compiler in root.iter("compiler"):
+        for attr in (*_DIR_ATTRIBUTES, "strippath"):
+            compiler.attrib.pop(attr, None)
+    if absent:
+        _leave_out_absent_meshes(root, places, upload, absent, inertia_from_geom)
+    return assets, sorted(absent.items())
+
+
+def _leave_out_absent_meshes(
+    root: ET.Element,
+    places: dict[int, str],
+    upload: _Upload,
+    absent: dict[str, str],
+    inertia_from_geom: str,
+) -> None:
+    """Remove the geoms and sites that draw an absent mesh, or refuse."""
+    parents = {id(child): parent for parent in root.iter() for child in parent}
+    for el in list(root.iter()):
+        if el.get("mesh") not in absent:
+            continue
+        place = _place(places.get(id(el), upload.main), el, "mesh")
+        parent = parents[id(el)]
+        if el.tag not in ("geom", "site") or parent.tag == "default":
+            raise UploadError(
+                "not-in-upload",
+                place,
+                f"mesh {el.get('mesh')!r} is not in the "
+                f"upload and <{el.tag}> cannot be left out without it. Fix: upload "
+                "the mesh file.",
+            )
+        if el.tag == "geom":
+            body = parent
+            while body.tag not in ("body", "worldbody"):
+                body = parents[id(body)]
+            if inertia_from_geom == "true" or (
+                inertia_from_geom == "auto"
+                and body.tag == "body"
+                and body.find("inertial") is None
+            ):
+                raise UploadError(
+                    "mesh-needed-for-inertia",
+                    place,
+                    f"mesh "
+                    f"{el.get('mesh')!r} is not in the upload and its body's "
+                    "inertia is computed from this geom. Fix: upload the mesh, or "
+                    "give the body an <inertial>.",
+                )
+        parent.remove(el)
 
 
 def _fixed_joint(name: str, parent: str, child: str, origin: Transform) -> Joint:
@@ -449,4 +720,4 @@ def _fixed_joint(name: str, parent: str, child: str, origin: Transform) -> Joint
     )
 
 
-__all__ = ["to_mjcf", "from_mjcf", "MjcfWarning"]
+__all__ = ["to_mjcf", "from_mjcf", "from_mjcf_bytes", "MjcfWarning"]
