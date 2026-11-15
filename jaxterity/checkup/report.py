@@ -146,6 +146,14 @@ class JointCheckup:
     no such capture was given. ``pose_rad`` is the arm's held pose during this
     joint's capture, rad by joint name (the excited joint at its held position),
     or ``None`` when no full calibration was given to convert it.
+
+    Every quoted interval stays inside its parameter's physical bound: damping
+    and friction are at or above zero, so an interval that reached below zero is
+    **clipped** there (``SysidResult.interval(bounded=True)``), which keeps its
+    95 % coverage. ``clipped`` maps each interval field that was clipped
+    (``"friction_ci95"``, ``"damping_ci95"``, ``"damping_total_ci95"``) to the
+    interval before clipping, and :meth:`interval_note` says it in words; the
+    confidence gate judges the width before clipping. ``None``: nothing clipped.
     """
 
     joint: str
@@ -168,6 +176,7 @@ class JointCheckup:
     requirement: float | None = None
     validation: dict[str, Any] | None = None
     pose_rad: dict[str, float] | None = None
+    clipped: dict[str, tuple[float, float]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Plain-JSON form."""
@@ -176,7 +185,35 @@ class JointCheckup:
         for k in ("damping_ci95", "friction_ci95", "damping_total_ci95"):
             if d[k] is not None:
                 d[k] = list(d[k])
+        if d["clipped"] is not None:
+            d["clipped"] = {k: list(v) for k, v in d["clipped"].items()}
         return d
+
+    def interval_note(self, field: str) -> str:
+        """How the quoted interval ``field`` was bounded, in words ("" if it was not).
+
+        Args
+        ----
+        field : str
+            ``"friction_ci95"``, ``"damping_ci95"`` or ``"damping_total_ci95"``.
+
+        Returns
+        -------
+        str
+            E.g. ``"[0, 0.0307], clipped at 0 (its physical bound): the 95 %
+            interval [-0.00129, 0.0307] reaches below it"``.
+        """
+        raw = (self.clipped or {}).get(field)
+        quoted = getattr(self, field)
+        if raw is None or quoted is None:
+            return ""
+        below = raw[0] < quoted[0]
+        bound = quoted[0] if below else quoted[1]
+        return (
+            f"[{quoted[0]:.3g}, {quoted[1]:.3g}], clipped at {bound:.3g} (its "
+            f"physical bound): the 95 % interval [{raw[0]:.3g}, {raw[1]:.3g}] "
+            f"reaches {'below' if below else 'above'} it"
+        )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -511,6 +548,11 @@ class CheckupReport:
                 requirement=j.get("requirement"),
                 validation=j.get("validation"),
                 pose_rad=j.get("pose_rad"),
+                clipped=(
+                    {k: tuple(v) for k, v in j["clipped"].items()}
+                    if j.get("clipped")
+                    else None
+                ),
                 friction_ci95=tuple(j["friction_ci95"]) if j["friction_ci95"] else None,
                 held=tuple(j["held"]),
                 held_out=dict(j["held_out"]),
@@ -556,6 +598,10 @@ class CheckupReport:
                 f"  {j.joint:16s} b={b:>8s}  tau_c={tc:>8s}  "
                 f"held-out {red:+.1%} vs frictionless"
             )
+            for field, name in _QUOTED_INTERVALS:
+                note = j.interval_note(field)
+                if note:
+                    lines.append(f"  {'':16s} {name} interval {note}")
         if self.battery:
             lines.append(
                 f"  battery          V_oc={self.battery.V_oc:.3f} V  "
@@ -572,13 +618,47 @@ class CheckupReport:
         return "\n".join(lines)
 
 
+#: The intervals a card quotes, with the name its summary gives each.
+_QUOTED_INTERVALS = (
+    ("friction_ci95", "friction"),
+    ("damping_ci95", "damping"),
+    ("damping_total_ci95", "damping (total)"),
+)
+
+
 def _interval(res: Any, key: str) -> tuple[float, float] | None:
-    """95% Wald interval for one fitted key, or None when not fit/estimated."""
-    iv = res.interval(0.95)
+    """95% Wald interval for one fitted key, clipped to its physical bound.
+
+    ``None`` when the key was not fit or no covariance was estimated.
+    """
+    iv = res.interval(0.95, bounded=True)
     if iv is None or key not in iv:
         return None
     lo, hi = iv[key]
     return (float(lo), float(hi))
+
+
+def _clipped(res: Any, joint: str, total: dict) -> dict | None:
+    """The card's intervals clipped at a physical bound, each before clipping.
+
+    ``total`` carries the run's total-uncertainty fields; a total damping
+    interval past the damping's bound is clipped here, in place.
+    """
+    raw = res.clipped(0.95)
+    out = {
+        f"{name}_ci95": (float(raw[key][0]), float(raw[key][1]))
+        for name in ("damping", "friction")
+        if (key := f"{joint}.{name}") in raw
+    }
+    interval = total.get("damping_total_ci95")
+    low, high = (res.bounds or {}).get(f"{joint}.damping", (-np.inf, np.inf))
+    if interval is not None and (interval[0] < low or interval[1] > high):
+        out["damping_total_ci95"] = (float(interval[0]), float(interval[1]))
+        total["damping_total_ci95"] = (
+            max(float(interval[0]), float(low)),
+            min(float(interval[1]), float(high)),
+        )
+    return out or None
 
 
 def _commanded_peak_to_peak(cap_doc: dict) -> float | None:
@@ -713,7 +793,8 @@ def _joint_gates(j: JointCheckup, reference_damping: float | None) -> list[Gate]
     # Judge the *total* interval when the run measured one. Gating on the Wald
     # interval alone passed channels whose real uncertainty was ~4x larger,
     # because least squares does not model capture-length dependence.
-    interval = j.damping_total_ci95 or j.damping_ci95
+    field = "damping_total_ci95" if j.damping_total_ci95 else "damping_ci95"
+    interval = (j.clipped or {}).get(field) or getattr(j, field)  # before clipping
     if j.damping is not None and interval is not None:
         half = (interval[1] - interval[0]) / 2.0
         rel = half / j.damping if j.damping > 0 else float("inf")
@@ -1141,6 +1222,8 @@ def run_checkup(
             )
             if key not in res.fitted
         )
+        total = _uncertainty_fields(robot, cap, res, total_uncertainty)
+        clipped = _clipped(res, cap.joint, total)
         j = JointCheckup(
             joint=cap.joint,
             servo_id=cap.servo_id,
@@ -1174,7 +1257,8 @@ def run_checkup(
                 if calibration is not None and cap_doc.get("pose_ticks")
                 else None
             ),
-            **_uncertainty_fields(robot, cap, res, total_uncertainty),
+            clipped=clipped,
+            **total,
             **dict(
                 zip(
                     ("pose_feature", "pose_feature_name"),

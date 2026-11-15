@@ -297,8 +297,18 @@ const rows = R.joints.map(j => {
      interval alone understated damping by ~4x on the reference unit, because it
      does not model capture-length dependence. The Wald half-width and the
      capture-length share are shown in the tooltip, not dropped. */
+  /* An interval clipped at its physical bound (zero) is shown as its range,
+     not a symmetric ±, with the interval before clipping in the tooltip. */
+  const clip = j.clipped || {};
+  const span = (iv, key) => !iv ? ""
+    : clip[key] ? `[${iv[0].toFixed(4)}, ${iv[1].toFixed(4)}]`
+    : `±${((iv[1] - iv[0]) / 2).toFixed(4)}`;
+  const clipTitle = (key) => !clip[key] ? ""
+    : `clipped at its physical bound 0: the 95 % interval was`
+      + ` [${clip[key][0].toFixed(4)}, ${clip[key][1].toFixed(4)}]`;
+  const dkey = j.damping_total_ci95 ? "damping_total_ci95" : "damping_ci95";
   const dci = j.damping_total_ci95 || j.damping_ci95;
-  const ci = dci ? `±${((dci[1] - dci[0]) / 2).toFixed(4)}` : "";
+  const ci = span(dci, dkey);
   const wald = j.damping_ci95 ? ((j.damping_ci95[1] - j.damping_ci95[0]) / 2) : null;
   const ciTitle = j.damping_total_ci95 && wald !== null
     ? `total interval (Wald ±${wald.toFixed(4)} combined with capture-length bias`
@@ -308,7 +318,7 @@ const rows = R.joints.map(j => {
   const poseTitle = j.pose_feature === null || j.pose_feature === undefined ? ""
     : `measured at ${j.pose_feature_name} = ${j.pose_feature.toPrecision(4)};`
       + ` two fits at different values of this are not comparable`;
-  const cif = j.friction_ci95 ? `±${((j.friction_ci95[1] - j.friction_ci95[0]) / 2).toFixed(4)}` : "";
+  const cif = span(j.friction_ci95, "friction_ci95");
   const identChip = j.held.length === 2 ? chip("mut", "✕ HELD")
     : j.held.length === 1 ? chip("warn", "▲ PARTIAL")
     : R.gates.some(g => g.scope === j.joint && g.gate === "confidence") ? chip("warn", "▲ WEAK")
@@ -317,8 +327,8 @@ const rows = R.joints.map(j => {
   const statusChip = lvl === "fail" ? chip("crit", "■ CRIT") : lvl === "warn" ? chip("warn", "▲ WARN") : chip("nom", "● NOM");
   return `<tr>
     <td class="joint">${esc(j.joint)}</td>
-    <td class="num val">${fmt(j.friction)} <span class="ci">${cif}</span></td>
-    <td class="num val" title="${esc(ciTitle)}${poseTitle ? " · " + esc(poseTitle) : ""}">${fmt(j.damping)} <span class="ci">${ci}</span>${j.damping_total_ci95 ? '<span class="ci" style="opacity:.55"> tot</span>' : ""}</td>
+    <td class="num val" title="${esc(clipTitle("friction_ci95"))}">${fmt(j.friction)} <span class="ci">${cif}</span></td>
+    <td class="num val" title="${esc(ciTitle)}${clip[dkey] ? " · " + esc(clipTitle(dkey)) : ""}${poseTitle ? " · " + esc(poseTitle) : ""}">${fmt(j.damping)} <span class="ci">${ci}</span>${j.damping_total_ci95 ? '<span class="ci" style="opacity:.55"> tot</span>' : ""}</td>
     <td><span class="cellbar" data-db="${esc(j.joint)}"></span>
         <span class="val" style="font-weight:700; color:${red >= 0.1 ? "var(--good)" : "var(--ink-2)"}">${red >= 0 ? "−" : "+"}${Math.abs(red * 100).toFixed(0)}%</span></td>
     <td class="num val">${j.response_ratio === null ? "—" : j.response_ratio.toFixed(2) + "×"}</td>

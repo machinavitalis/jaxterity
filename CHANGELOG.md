@@ -13,6 +13,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   refused as an `UploadError` with its `reason` and `place`, and size, members,
   elements and depth are bounded (`UploadLimits`). `robot.read_archive` reads a
   zip's members within the same bounds. The path forms are unchanged.
+- **A fit's intervals inside their physical bounds**: `SysidResult.bounds` holds
+  each parameter's physical bound, `SysidResult.interval(coverage, bounded=True)`
+  clips each interval to it (the coverage is kept) and `SysidResult.clipped()`
+  names those clipped, before clipping. `identify_closed_loop` declares damping
+  and friction at or above zero.
 - **A checkup report binds its fit onto a robot**: `CheckupReport.apply_to(robot)`
   sets each joint's fitted damping and friction (`CheckupReport.fitted()`) and
   the fit's provenance; on the baseline it reproduces the report's
@@ -97,6 +102,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ### Changed
 
+- **A checkup quotes no interval below zero**: a joint's `friction_ci95`,
+  `damping_ci95` and `damping_total_ci95` are clipped at zero where the 95 %
+  interval reached below it, `JointCheckup.clipped` keeps each interval before
+  clipping and `JointCheckup.interval_note` says so on the card (summary and
+  HTML). The confidence gate still judges the width before clipping.
 - **`identify_closed_loop` fits a joint's whole friction, whatever the robot
   carries**: its `{joint}.damping` / `{joint}.friction` are total values, so
   recalibrating a calibrated robot lands on the frictionless fit's values instead

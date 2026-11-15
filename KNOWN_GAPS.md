@@ -396,7 +396,15 @@ Each entry has the same shape:
   `CheckupStore.alerts` flags drift past a threshold with the method and pose
   changes for that pair. Walked through in `SKILL.md` and
   `examples/unit_life_so101.py`.
+- **What works (intervals inside the physical bound)**: a quoted interval never
+  reaches below zero; one that did is clipped there and the card says it was
+  clipped, with the interval before clipping (`JointCheckup.clipped`,
+  `interval_note`).
 - **What doesn't**:
+  - **A clipped interval is the Wald interval cut at zero**, not an interval
+    from a fit on a transformed parameter: it keeps the Wald interval's
+    coverage and says that the data cannot exclude zero friction, but its lower
+    end is the bound, not an estimate.
   - **Predicted interval widths do not predict bias.** Where the torque noise
     is large against a joint's torque signal (the yaw joint in a tucked pose, a
     light wrist), the noise in the logged load biases the closed-loop fit toward

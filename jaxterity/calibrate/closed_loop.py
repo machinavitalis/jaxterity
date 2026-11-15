@@ -392,9 +392,10 @@ def identify_closed_loop(
         ``fitted`` = identified ``{joint}.damping`` / ``{joint}.friction``, the
         joint's total values (only the channels that came out positive);
         ``covariance`` from the LS standard errors
-        (readable via :meth:`SysidResult.interval`); ``residuals`` carrying
-        the held-out RMS baseline/fitted, the reduction fraction, ``K_t``, ``c0``,
-        and which channels were held.
+        (readable via :meth:`SysidResult.interval`); ``bounds`` ``(0, inf)``
+        for each, so ``interval(bounded=True)`` never reaches below zero;
+        ``residuals`` carrying the held-out RMS baseline/fitted, the reduction
+        fraction, ``K_t``, ``c0``, and which channels were held.
 
     Raises
     ------
@@ -503,6 +504,8 @@ def identify_closed_loop(
         telemetry_hash=capture.source_hash,
         recipe_name=RECIPE_NAME,
         recipe_version=RECIPE_VERSION,
+        # A damper and a Coulomb friction dissipate: neither is below zero.
+        bounds={key: (0.0, float("inf")) for key in fitted},
     )
 
 

@@ -44,6 +44,11 @@ class SysidResult(eqx.Module):
         Per-quantity residual statistics (e.g. RMS, max).
     warnings : tuple[str, ...]
         Structured non-fatal warnings (e.g. weak identifiability).
+    bounds : dict[str, tuple[float, float]] | None
+        The physical bounds the recipe knows for its parameters,
+        ``{key: (low, high)}`` keyed like ``fitted`` (e.g. ``(0.0, inf)`` for a
+        friction). :meth:`interval` keeps to them when asked (``bounded=True``).
+        ``None``: the recipe declared none.
     """
 
     fitted: dict[str, Any]
@@ -53,6 +58,7 @@ class SysidResult(eqx.Module):
     recipe_name: str = eqx.field(static=True, default="")
     recipe_version: str = eqx.field(static=True, default="")
     warnings: tuple[str, ...] = eqx.field(static=True, default=())
+    bounds: dict[str, tuple[float, float]] | None = None
 
     def apply_to(self, robot: Robot) -> Robot:
         """Return a calibrated robot with the fitted parameters and provenance.
@@ -82,17 +88,28 @@ class SysidResult(eqx.Module):
             k: float(np.sqrt(max(float(v), 0.0))) for k, v in self.covariance.items()
         }
 
-    def interval(self, coverage: float = 0.95) -> dict[str, tuple[float, float]] | None:
+    def interval(
+        self, coverage: float = 0.95, *, bounded: bool = False
+    ) -> dict[str, tuple[float, float]] | None:
         """Per-parameter confidence interval at the stated coverage, or ``None``.
 
         A Wald (normal-approximation) interval ``θ̂ ± z·SE`` where ``z`` is the
         two-sided normal quantile for ``coverage`` (e.g. 1.96 at 0.95). Local —
         as honest as the underlying Laplace/bootstrap covariance.
 
+        With ``bounded=True`` each interval is clipped to its parameter's
+        physical bound (:attr:`bounds`), so a friction's interval never reaches
+        below zero. Clipping keeps the coverage: when the true value lies inside
+        its bound, the clipped interval holds it exactly when the Wald interval
+        does. :meth:`clipped` names the intervals clipped, before clipping.
+
         Args
         ----
         coverage : float
             Target coverage in ``(0, 1)`` (default 0.95).
+        bounded : bool
+            Clip each interval to the parameter's physical bound (default
+            False: the bare Wald interval).
 
         Returns
         -------
@@ -104,6 +121,17 @@ class SysidResult(eqx.Module):
         ------
         ValueError
             If ``coverage`` is not in ``(0, 1)``.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> fit = SysidResult(fitted={"j.friction": np.asarray(0.0147)},
+        ...                   covariance={"j.friction": 0.00816**2},
+        ...                   bounds={"j.friction": (0.0, float("inf"))})
+        >>> [round(v, 4) for v in fit.interval(0.95)["j.friction"]]
+        [-0.0013, 0.0307]
+        >>> [round(v, 4) for v in fit.interval(0.95, bounded=True)["j.friction"]]
+        [0.0, 0.0307]
         """
         if not 0.0 < coverage < 1.0:
             raise ValueError(
@@ -128,6 +156,33 @@ class SysidResult(eqx.Module):
                 for i, center in enumerate(arr.ravel()):
                     half = z * se.get(f"{k}[{i}]", 0.0)
                     out[f"{k}[{i}]"] = (float(center) - half, float(center) + half)
+        if bounded:
+            for k, (lo, hi) in out.items():
+                low, high = (self.bounds or {}).get(k, (-np.inf, np.inf))
+                out[k] = (max(lo, float(low)), min(hi, float(high)))
+        return out
+
+    def clipped(self, coverage: float = 0.95) -> dict[str, tuple[float, float]]:
+        """The intervals ``interval(coverage, bounded=True)`` clips, before clipping.
+
+        Args
+        ----
+        coverage : float
+            Target coverage in ``(0, 1)`` (default 0.95).
+
+        Returns
+        -------
+        dict[str, tuple[float, float]]
+            ``{param: (lower, upper)}``, the Wald interval of each parameter whose
+            interval reaches past its physical bound (:attr:`bounds`); empty when
+            none does or no covariance was estimated.
+        """
+        raw = self.interval(coverage) or {}
+        out: dict[str, tuple[float, float]] = {}
+        for k, (lo, hi) in raw.items():
+            low, high = (self.bounds or {}).get(k, (-np.inf, np.inf))
+            if lo < float(low) or hi > float(high):
+                out[k] = (lo, hi)
         return out
 
 
