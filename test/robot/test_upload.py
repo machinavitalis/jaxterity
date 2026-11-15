@@ -307,6 +307,23 @@ def test_a_mesh_in_the_upload_is_read_from_the_upload():
     np.testing.assert_allclose(float(robot.link_map["b"].mass), 1.0, rtol=1e-6)
 
 
+def test_an_asset_path_resolves_from_its_directory_as_in_mujoco(tmp_path):
+    """``meshdir="meshes/visual"`` and ``../collision/cube.stl`` stay inside."""
+    data = (
+        b'<mujoco model="m"><compiler meshdir="meshes/visual"/>'
+        b'<asset><mesh file="../collision/cube.stl"/></asset><worldbody>'
+        b'<body name="b"><joint type="hinge"/><geom type="mesh" mesh="cube"/>'
+        b"</body></worldbody></mujoco>"
+    )
+    members = {"meshes/collision/cube.stl": _cube_stl(0.1)}
+    for name, blob in {**members, "model.xml": data}.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(blob)
+    _same_robot(from_mjcf(tmp_path / "model.xml"), from_mjcf_bytes(data, members))
+    climbing = data.replace(b"../collision", b"../../../collision")
+    _refused("outside-upload", from_mjcf_bytes, climbing, members)
+
+
 def test_a_mesh_not_in_the_upload_stays_an_opaque_handle():
     geom = '<geom type="mesh" mesh="shell"/>'
     data = _mjcf(asset='<mesh name="shell" file="shell.stl"/>', geom=geom)

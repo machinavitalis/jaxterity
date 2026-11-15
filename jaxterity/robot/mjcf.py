@@ -635,10 +635,15 @@ def _confine_assets(
         for attr in [a for a in el.attrib if a.startswith("file")]:
             ref = el.attrib[attr]
             place = _place(places.get(id(el), upload.main), el, attr)
-            upload.resolve(model_dir, ref, place)  # refuse what leaves, as written
-            name = posixpath.basename(ref.replace("\\", "/")) if strip else ref
-            folder = texture_dir if el.tag == "texture" else mesh_dir
-            key = upload.resolve(posixpath.join(model_dir, folder or ""), name, place)
+            folder = posixpath.join(
+                model_dir, (texture_dir if el.tag == "texture" else mesh_dir) or ""
+            )
+            # As written, from its directory, whether or not strippath drops it.
+            key = upload.resolve(folder, ref, place)
+            if strip:
+                key = upload.resolve(
+                    folder, posixpath.basename(ref.replace("\\", "/")), place
+                )
             if key in upload.members:
                 el.set(attr, key)
                 assets[key] = upload.members[key]
