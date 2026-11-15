@@ -483,6 +483,48 @@ Each entry has the same shape:
   from someone you do not trust, and keep `UploadLimits` as tight as your
   robots allow.
 
+### A robot as a block in a diagram document
+
+- **Area**: `Robot.build_system`, and Jaxonomy's model format (`model.json`)
+- **Status**: not yet implemented
+- **What works**: a robot is read (`from_urdf` / `from_mjcf`, or the bytes
+  forms for an upload), simulated through MJX as one Jaxonomy `LeafSystem`, and
+  calibrated (`identify_closed_loop`, `CheckupReport.apply_to`).
+  `robot.build_system(q0, qd0, actuation=True)` is the block a diagram would
+  hold:
+  - **ports**: input `tau`, the generalised force per degree of freedom
+    (length `nv`; N·m on a hinge, N on a slide), applied as MuJoCo's
+    `qfrc_applied`; output `state`, `[q, qd]` (lengths `nq` and `nv`). Their
+    widths are the robot's, not the kind's.
+  - **parameters**: per link `<link>.mass`, `<link>.com` and
+    `<link>.inertia_diag` (the principal moments), per moving joint
+    `<joint>.damping`, `<joint>.friction` and `<joint>.armature`, SI, each a
+    Jaxonomy dynamic parameter that gradients reach through `simulate`. The full
+    inertia tensor and its frame are structure, changed through
+    `Robot.with_parameters` before the block is built.
+  - **state**: continuous `[q, qd]`, from `q0` and `qd0` (MuJoCo's reference
+    pose and zero velocity when not given).
+- **What doesn't**: a diagram document cannot name that block. Jaxonomy's model
+  format has no kind for it: its strict loader takes kinds from a closed table
+  and refuses `core.MuJoCo` (it reads a model file the document names) and
+  `core.CustomLeafSystem` (it imports code the document names), and a robot
+  block written out from a diagram falls back to `core.CustomLeafSystem`. A
+  kind a document could name safely needs:
+  - a name in Jaxonomy's kind table, classified as strict, that the loader
+    resolves to the robot block through that table alone, never through a
+    module path or class name carried by the document;
+  - the robot as data: its file referenced by content hash, with its upload's
+    members, and read with `from_urdf_bytes` / `from_mjcf_bytes`, never a path;
+  - its parameters as literals keyed like `Robot.parameters()` (applied with
+    `with_parameters`), and `q0`, `qd0` and `actuation` as literals;
+  - in a block table generated from the kind table: a parameter type for a
+    file reference, and ports whose widths are read from the robot (`nv` in,
+    `nq + nv` out) rather than fixed by the kind.
+  Building it is a change to Jaxonomy (the kind and its strict-loader
+  classification) as well as here.
+- **Workaround**: compose in Python: add `robot.build_system(actuation=True)` to
+  a `DiagramBuilder` beside the controller blocks and wire `tau` and `state`.
+
 ### Attestation handle version is not carried in the handle string
 
 - **Area**: `Robot.attestation_handle`, `Twin.attestation_handle`,
