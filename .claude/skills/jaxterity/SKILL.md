@@ -94,6 +94,19 @@ robot = from_mjcf_bytes(members["scene.xml"], members, filename="scene.xml")
 robot = from_urdf_bytes(urdf_bytes, filename="arm.urdf")
 ```
 
+As one block of a diagram, a robot is a `RobotBlock`: `tau` in (one force per
+degree of freedom), `q` and `qd` out. A loader builds it from a document's
+literals through the kind table in code, never a module path:
+
+```python
+from jaxterity.robot import KINDS, ROBOT_KIND, RobotBlock
+
+block = RobotBlock(robot, q0=q0)                                  # in Python
+build = KINDS[ROBOT_KIND].factory(lambda asset: store[asset])     # in a loader
+block = build(asset=ref, format="urdf", filename="arm.urdf",
+              parameter_names=["j1.damping"], parameter_values=[0.4])
+```
+
 ### Attaching realistic actuators and sensors
 
 ```python

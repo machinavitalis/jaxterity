@@ -3,10 +3,12 @@
 
 """Robot model abstractions — ``Robot``, ``Joint``, ``Link``, ``Frame``,
 ``FramedQuantity``, and the URDF/MJCF importers (``from_urdf_bytes`` /
-``from_mjcf_bytes`` for a file someone else uploaded).
+``from_mjcf_bytes`` for a file someone else uploaded), and ``RobotBlock`` with
+its model-format kinds (``KINDS``).
 """
 
 from ..parameter import ParameterSpec
+from .block import KINDS, ROBOT_KIND, RobotBlock, robot_from_upload, robot_kind
 from .frame import (
     Frame,
     FramedQuantity,
@@ -50,4 +52,9 @@ __all__ = [
     "UploadError",
     "UploadLimits",
     "read_archive",
+    "RobotBlock",
+    "KINDS",
+    "ROBOT_KIND",
+    "robot_kind",
+    "robot_from_upload",
 ]

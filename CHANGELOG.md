@@ -6,6 +6,12 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **A robot as a block a model format can name**: `robot.RobotBlock(robot, q0,
+  qd0)` is the robot's MJX dynamics with `tau` in and `q`, `qd` out and its
+  parameters as dynamic parameters; `robot.KINDS` names it `"jaxterity.Robot"`
+  in code, and `robot.robot_kind(resolve)` builds it from a node's literals and
+  the upload's bytes (`robot.robot_from_upload`), never from a path or a module
+  named by the document.
 - **Robot files from an untrusted upload**: `robot.from_urdf_bytes(data, members,
   filename=...)` and `robot.from_mjcf_bytes(...)` read a file's bytes and its
   upload's members and nothing else; an include, asset directory or file, or

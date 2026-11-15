@@ -33,6 +33,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import jaxonomy
+from jaxonomy.framework import DependencyTicket
 from jaxonomy.framework.leaf_system import LeafSystem
 
 from ..diagnostics import attestation
@@ -640,8 +641,12 @@ class _RobotSystem(LeafSystem):
         qd0=None,
         actuation: bool = False,
         implicit_vjp: bool = False,
+        *,
+        split_outputs: bool = False,
+        name: str | None = None,
+        ui_id: str | None = None,
     ):
-        super().__init__(name=robot.name)
+        super().__init__(name=name or robot.name, ui_id=ui_id)
         self._actuation = bool(actuation)
         mujoco, mjx = _lazy_mjx()
 
@@ -731,7 +736,25 @@ class _RobotSystem(LeafSystem):
         self.declare_continuous_state(
             default_value=jnp.concatenate([q0, qd0]), ode=self.ode
         )
-        self.declare_continuous_state_output(name="state")
+        if split_outputs:
+            # A canvas wires joint positions and velocities apart: ``q`` then
+            # ``qd``, read from the state alone (no feedthrough from ``tau``).
+            nq = self._nq
+            for port, part, default in (
+                ("q", slice(0, nq), q0),
+                ("qd", slice(nq, nq + self._nv), qd0),
+            ):
+                self.declare_output_port(
+                    lambda time, state, *inputs, _part=part, **params: (
+                        state.continuous_state[_part]
+                    ),
+                    name=port,
+                    prerequisites_of_calc=[DependencyTicket.xc],
+                    default_value=default,
+                    requires_inputs=False,
+                )
+        else:
+            self.declare_continuous_state_output(name="state")
         # Optional joint-torque input (length nv), applied as qfrc_applied, so an
         # actuator block can drive the robot. Omitted by default → free dynamics.
         if self._actuation:

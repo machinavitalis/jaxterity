@@ -485,17 +485,16 @@ Each entry has the same shape:
 
 ### A robot as a block in a diagram document
 
-- **Area**: `Robot.build_system`, and Jaxonomy's model format (`model.json`)
-- **Status**: not yet implemented
-- **What works**: a robot is read (`from_urdf` / `from_mjcf`, or the bytes
-  forms for an upload), simulated through MJX as one Jaxonomy `LeafSystem`, and
-  calibrated (`identify_closed_loop`, `CheckupReport.apply_to`).
-  `robot.build_system(q0, qd0, actuation=True)` is the block a diagram would
-  hold:
+- **Area**: `jaxterity.robot.RobotBlock`, `jaxterity.robot.KINDS`, and
+  Jaxonomy's model format (`model.json`)
+- **Status**: partial
+- **What works**: `RobotBlock(robot, q0, qd0)` is the robot's MJX forward
+  dynamics as one Jaxonomy `LeafSystem`, the block a diagram holds:
   - **ports**: input `tau`, the generalised force per degree of freedom
     (length `nv`; N·m on a hinge, N on a slide), applied as MuJoCo's
-    `qfrc_applied`; output `state`, `[q, qd]` (lengths `nq` and `nv`). Their
-    widths are the robot's, not the kind's.
+    `qfrc_applied`; outputs `q` (length `nq`) and `qd` (length `nv`), read from
+    the state with no feedthrough, so a controller can close the loop on them.
+    Their widths are the robot's, not the kind's.
   - **parameters**: per link `<link>.mass`, `<link>.com` and
     `<link>.inertia_diag` (the principal moments), per moving joint
     `<joint>.damping`, `<joint>.friction` and `<joint>.armature`, SI, each a
@@ -504,26 +503,28 @@ Each entry has the same shape:
     `Robot.with_parameters` before the block is built.
   - **state**: continuous `[q, qd]`, from `q0` and `qd0` (MuJoCo's reference
     pose and zero velocity when not given).
-- **What doesn't**: a diagram document cannot name that block. Jaxonomy's model
-  format has no kind for it: its strict loader takes kinds from a closed table
-  and refuses `core.MuJoCo` (it reads a model file the document names) and
-  `core.CustomLeafSystem` (it imports code the document names), and a robot
-  block written out from a diagram falls back to `core.CustomLeafSystem`. A
-  kind a document could name safely needs:
-  - a name in Jaxonomy's kind table, classified as strict, that the loader
-    resolves to the robot block through that table alone, never through a
-    module path or class name carried by the document;
-  - the robot as data: its file referenced by content hash, with its upload's
-    members, and read with `from_urdf_bytes` / `from_mjcf_bytes`, never a path;
-  - its parameters as literals keyed like `Robot.parameters()` (applied with
-    `with_parameters`), and `q0`, `qd0` and `actuation` as literals;
-  - in a block table generated from the kind table: a parameter type for a
-    file reference, and ports whose widths are read from the robot (`nv` in,
-    `nq + nv` out) rather than fixed by the kind.
-  Building it is a change to Jaxonomy (the kind and its strict-loader
-  classification) as well as here.
-- **Workaround**: compose in Python: add `robot.build_system(actuation=True)` to
-  a `DiagramBuilder` beside the controller blocks and wire `tau` and `state`.
+
+  A model format names it by the kind `"jaxterity.Robot"` in `KINDS`, a table
+  in code. `KINDS["jaxterity.Robot"].factory(resolve)` builds the block from a
+  node's literals alone: `asset` (a reference the loader's own `resolve` turns
+  into the upload's files), `format`, `filename`, `parameter_names` and
+  `parameter_values` (two lists, as `with_parameters` takes them), `q0` and
+  `qd0`; the robot is
+  read with `from_urdf_bytes` / `from_mjcf_bytes`, never from a path. `KINDS`
+  lists each kind's parameters and ports for a block table. On the SO-101 the
+  block in a diagram follows the robot's own MJX step.
+- **What doesn't**: Jaxonomy's strict loader (`load_model_strict`) takes kinds
+  from its own closed table only, so a `model.json` naming `jaxterity.Robot` is
+  refused there; loading one needs that loader to take kinds its caller
+  supplies in code, a change to Jaxonomy. Its `core.MuJoCo` and
+  `core.CustomLeafSystem` stay refused (they read a file or import code the
+  document names), and a robot block written out from a diagram falls back to
+  `core.CustomLeafSystem`. A block table generated from the kind tables needs
+  a parameter type for an asset reference, and ports whose widths are read from
+  the robot (`nv` in; `nq` and `nv` out) rather than fixed by the kind.
+- **Workaround**: compose in Python: add a `RobotBlock` to a `DiagramBuilder`
+  beside the controller blocks, or build it from a node's literals with
+  `KINDS["jaxterity.Robot"].factory(resolve)(**literals)`.
 
 ### Attestation handle version is not carried in the handle string
 
