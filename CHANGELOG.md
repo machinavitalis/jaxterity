@@ -6,6 +6,12 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **An identification that weighs the replay's error**:
+  `calibrate.identify_simulation_error(robot, capture, K_t=, load_offset=)`
+  fits a joint's damping and Coulomb friction to the open-loop replay of its
+  log (`calibrate.replay_commanded_capture`), the measurement calibration held,
+  and reports the replay's error per signal beside the held-out torque error.
+  `calibrate.replay_parity` judges any fit's replay against a band per signal.
 - **A closed-loop fit says what its regression can tell apart**:
   `SysidResult.identifiability` is the `IdentifiabilityReport` of a fit's own
   design on the samples it fit. `identify_closed_loop` fills it (parameters

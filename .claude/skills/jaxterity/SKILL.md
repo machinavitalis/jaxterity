@@ -555,6 +555,26 @@ for alert in pair.alerts("LK-0001", {"damping": 0.30}, calibration=cal):
     print(alert.summary())                     # shoulder_pan +229 %: follows the pose, not wear
 ```
 
+A fit is also judged by replaying a log through the unit's twin: the log's servo
+effort drives the joint open loop, and position and velocity are held to a band.
+The torque fit and that replay can disagree, so a fit for a replay-judged twin
+is fitted to the replay, with the K_t and offset the replay uses held:
+
+```python
+from jaxterity.calibrate import identify_simulation_error, identify_closed_loop, replay_parity
+row = next(j for j in card.joints if j.joint == "shoulder_pan")   # the replay's K_t, offset
+calibration = {"K_t": row.K_t, "load_offset": row.load_offset}
+torque = identify_closed_loop(robot, field)                       # lowest torque error
+replay = identify_simulation_error(standing, field, **calibration) # fitted to the replay
+for fit in (torque, replay):
+    print(replay_parity(fit.apply_to(standing), field, **calibration).within_band())
+print(replay.residuals["replay_rms_q"], replay.residuals["held_out_rms_fitted"])  # both errors
+```
+
+On this log the torque fit leaves the position band within a second and the
+replay fit never leaves either band, at a higher held-out torque error; each
+fit's result says both. The replay locks the other joints at the log's pose.
+
 8. **A prior on a new unit's friction**: `identify_closed_loop(robot, capture,
    prior=GaussianPrior(keys, mean, covariance))` (`jaxterity.calibrate`) fits
    the joint's damping and friction as the Gaussian posterior given the capture,

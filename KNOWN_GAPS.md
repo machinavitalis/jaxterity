@@ -400,6 +400,12 @@ Each entry has the same shape:
   reaches below zero; one that did is clipped there and the card says it was
   clipped, with the interval before clipping (`JointCheckup.clipped`,
   `interval_note`).
+- **What works (a fit judged by its replay)**: a log replays open loop through
+  a unit's model (`calibrate.replay_commanded_capture`) and is judged per
+  signal against a band (`calibrate.replay_parity`);
+  `calibrate.identify_simulation_error` fits damping and friction to that
+  replay, with the measurement calibration the replay uses held, and reports
+  its held-out torque error beside its replay error.
 - **What doesn't**:
   - **A clipped interval is the Wald interval cut at zero**, not an interval
     from a fit on a transformed parameter: it keeps the Wald interval's
@@ -410,6 +416,22 @@ Each entry has the same shape:
     light wrist), the noise in the logged load biases the closed-loop fit toward
     zero friction and its spread falls below the predicted width. The default
     noise levels are one unit's measured fit residuals.
+  - **On the one field log there is, no fit lowers both errors.** The
+    SO-101's `validation_shoulder_pan` capture, replayed through the twin of
+    its commissioning checkup: the torque fit lowers the held-out torque error
+    (0.176 to 0.150 N·m) and leaves the position band (0.103 rad against
+    0.066, at 0.88 s); the replay fit never leaves either band (position 0.026
+    rad, velocity 0.20 rad/s) at a held-out torque error of 0.180 N·m, between
+    the current fit's and the frictionless model's (0.192). Which error accepts
+    a fit is the user's call; each fit reports both. A torque fit constrained
+    to the band is not offered. One log of one joint of one unit: nothing here
+    generalises it.
+  - **The replay holds the other joints locked**, as servos in position mode
+    hold them: a unit whose other joints yield under the moving joint's
+    reaction is not modelled. The replay is sensitive to that choice: letting
+    the held joints move within each step lowers the SO-101 shoulder_pan's
+    inertia 2.5 % at its field log's pose and raises the current fit's
+    position error there from 0.041 to 0.066 rad.
   - **A fit with a Gaussian prior has been checked on simulated units only**
     (`identify_closed_loop(..., prior=)`): no prior from real units' fits has
     been tried, so nothing says one describes real units.

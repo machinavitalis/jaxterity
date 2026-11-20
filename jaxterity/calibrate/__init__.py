@@ -57,6 +57,11 @@ from .pose_conditioned import (
     require_same_pose,
 )
 from .prior import GaussianPrior
+from .simulation_error import (
+    identify_simulation_error,
+    replay_commanded_capture,
+    replay_parity,
+)
 from .thermal import (
     THERMAL_CAPTURE_SCHEMA,
     calibrate_twin_thermal,
@@ -86,6 +91,9 @@ __all__ = [
     "held_out_window",
     "simulate_commanded_capture",
     "GaussianPrior",
+    "identify_simulation_error",
+    "replay_commanded_capture",
+    "replay_parity",
     "BusLoadCapture",
     "load_bus_load_trace",
     "fit_battery_sag",
