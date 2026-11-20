@@ -14,13 +14,16 @@ contributing the recipe version and telemetry hash to the attestation chain
 from __future__ import annotations
 
 from statistics import NormalDist
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import equinox as eqx
 import numpy as np
 
 from ..robot import Robot
 from .protocol import SysidProtocol
+
+if TYPE_CHECKING:
+    from .recipes import IdentifiabilityReport
 
 
 class SysidResult(eqx.Module):
@@ -49,6 +52,14 @@ class SysidResult(eqx.Module):
         ``{key: (low, high)}`` keyed like ``fitted`` (e.g. ``(0.0, inf)`` for a
         friction). :meth:`interval` keeps to them when asked (``bounded=True``).
         ``None``: the recipe declared none.
+    identifiability : IdentifiabilityReport | None
+        What the fit's own design can tell apart, on the samples it fit: the
+        rank, the conditioning, the weak parameters and, when the design is
+        rank-deficient, the directions the data cannot see
+        (:attr:`IdentifiabilityReport.null_space`). Filled by a recipe whose fit
+        has a design to judge (e.g.
+        :func:`jaxterity.calibrate.identify_closed_loop`, a linear regression);
+        ``None`` when the recipe reports none.
     """
 
     fitted: dict[str, Any]
@@ -59,6 +70,7 @@ class SysidResult(eqx.Module):
     recipe_version: str = eqx.field(static=True, default="")
     warnings: tuple[str, ...] = eqx.field(static=True, default=())
     bounds: dict[str, tuple[float, float]] | None = None
+    identifiability: IdentifiabilityReport | None = eqx.field(static=True, default=None)
 
     def apply_to(self, robot: Robot) -> Robot:
         """Return a calibrated robot with the fitted parameters and provenance.

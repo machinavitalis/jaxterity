@@ -644,6 +644,13 @@ and referenced by id (ADR-008), so artifacts are not re-passed per call:
   matrix (returns an `IdentifiabilityReport`) — not bound to jaxterity classes.
   Build the Jacobian with `jax.jacfwd` of *any* forward model and pass it in to
   answer "is my excitation rich enough?" without re-implementing the algebra.
+- **A closed-loop fit carries its own identifiability.**
+  `identify_closed_loop(robot, capture).identifiability` is that report on the
+  regression's design over the samples the fit saw (`<joint>.K_t`,
+  `.load_offset`, `.damping`, `.friction`); read it rather than rebuilding the
+  design. A window that cannot tell them apart (a joint that never moves)
+  still returns a fit, with `identifiability.null_space` naming the
+  combination and a warning in `fit.warnings`.
 - **Mesh-free zoo models render blank.** The vendored dynamics models (G1,
   SO-101) are inertials-only (`ngeom≈0`), so `mujoco.Renderer` on
   `robot.to_mjcf()` yields empty frames. Replay the simulated `qpos(t)` through

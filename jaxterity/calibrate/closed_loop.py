@@ -69,6 +69,7 @@ from .active import dof_joint_names
 
 if TYPE_CHECKING:
     from ..checkup.report import CheckupReport
+    from ..sysid.recipes import IdentifiabilityReport
     from .prior import GaussianPrior
 
 #: Servo-id -> joint name for the SO-101 / LeKiwi arm (wheels 7..9 excluded).
@@ -332,6 +333,58 @@ def _rigid_body_torque(
     return tau_rb, damping, friction
 
 
+#: The regression's parameters in its design's column order, as
+#: ``SysidResult.identifiability`` names them (``"<joint>.<name>"``).
+DESIGN_PARAMETERS = ("K_t", "load_offset", "damping", "friction")
+
+
+def _design_identifiability(
+    design: np.ndarray, joint: str, *, with_prior: bool = False
+) -> "tuple[IdentifiabilityReport, tuple[str, ...]]":
+    """The closed-loop regression's identifiability on its fit window, and its warning.
+
+    ``design`` is the regression's design on the samples the fit saw (columns
+    :data:`DESIGN_PARAMETERS`). Returns the report and, when it does not
+    identify all four parameters, one warning naming what the data cannot see.
+    """
+    from ..sysid.recipes import identifiability_from_jacobian
+
+    names = tuple(f"{joint}.{p}" for p in DESIGN_PARAMETERS)
+    report = identifiability_from_jacobian(design, names)
+    if report.identifiable:
+        return report, ()
+    if report.null_space:
+
+        def combination(direction: tuple[tuple[str, float], ...]) -> str:
+            head, *rest = direction
+            return head[0] + "".join(
+                f" {'-' if c < 0 else '+'} {abs(c):.3g}·{name}" for name, c in rest
+            )
+
+        why = "; ".join(
+            f"the data never moves {d[0][0]}"
+            if len(d) == 1
+            else f"the data sees {' and '.join(n for n, _ in d)} only together, "
+            f"never along {combination(d)}"
+            for d in report.null_space
+        )
+    else:
+        why = (
+            f"condition number {report.condition_number:.3g} over "
+            f"{report.cond_max:.3g}; weakest: {', '.join(report.weak_params)}"
+        )
+    return report, (
+        f"identify_closed_loop: {joint}'s regression is not identifiable on the "
+        f"fit window (rank {report.rank} of {len(names)}): {why}. "
+        + (
+            "The prior carries what the data cannot."
+            if with_prior
+            else "Fix: capture an excitation that moves the joint through zero "
+            "speed and back, or hold the unseen parameters fixed."
+        ),
+    )
+
+
 def identify_closed_loop(
     robot: Robot,
     capture: CommandedCapture,
@@ -395,13 +448,33 @@ def identify_closed_loop(
         (readable via :meth:`SysidResult.interval`); ``bounds`` ``(0, inf)``
         for each, so ``interval(bounded=True)`` never reaches below zero;
         ``residuals`` carrying the held-out RMS baseline/fitted, the reduction
-        fraction, ``K_t``, ``c0``, and which channels were held.
+        fraction, ``K_t``, ``c0``, and which channels were held;
+        ``identifiability``, the
+        :class:`~jaxterity.sysid.IdentifiabilityReport` of the regression's
+        design on the training window, its parameters named
+        ``{joint}.K_t``, ``{joint}.load_offset``, ``{joint}.damping`` and
+        ``{joint}.friction`` (what the capture alone can tell apart, with or
+        without ``prior``). When that design does not identify all four, a
+        warning in ``warnings`` says so and names the directions the data cannot
+        see; the fit still returns, so read the report before trusting it.
 
     Raises
     ------
     CalibrationError
-        If the capture is too short to split, the regression is rank-deficient,
-        or ``prior`` holds no damping and friction for the joint.
+        If the capture is too short to split, the regression gives non-finite
+        coefficients, or ``prior`` holds no damping and friction for the joint.
+
+    Examples
+    --------
+    >>> from jaxterity import zoo
+    >>> from jaxterity.calibrate import identify_closed_loop, load_commanded_capture
+    >>> robot = zoo.load("so100")
+    >>> cap = load_commanded_capture(
+    ...     "commanded_shoulder_pan.json", robot, calibration="calibration_final.json"
+    ... )  # doctest: +SKIP
+    >>> fit = identify_closed_loop(robot, cap)  # doctest: +SKIP
+    >>> fit.identifiability.identifiable, fit.identifiability.rank  # doctest: +SKIP
+    (True, 4)
     """
     n = capture.n_samples
     if n < 20:
@@ -431,6 +504,9 @@ def identify_closed_loop(
             "coefficients); the capture may have too little motion."
         )
     K_t, c0, b, tau_c = (float(coef[0]), float(coef[1]), float(coef[2]), float(coef[3]))
+    identifiability, ident_warnings = _design_identifiability(
+        design[tr], capture.joint, with_prior=prior is not None
+    )
 
     # LS covariance: sigma^2 (X'X)^-1 on the training residual.
     resid_tr = tau_rb[tr] - design[tr] @ coef
@@ -504,8 +580,10 @@ def identify_closed_loop(
         telemetry_hash=capture.source_hash,
         recipe_name=RECIPE_NAME,
         recipe_version=RECIPE_VERSION,
+        warnings=ident_warnings,
         # A damper and a Coulomb friction dissipate: neither is below zero.
         bounds={key: (0.0, float("inf")) for key in fitted},
+        identifiability=identifiability,
     )
 
 
@@ -936,6 +1014,7 @@ def compare_fits(
 
 __all__ = [
     "CommandedCapture",
+    "DESIGN_PARAMETERS",
     "FitComparison",
     "compare_fits",
     "held_out_window",

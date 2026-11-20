@@ -6,6 +6,12 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **A closed-loop fit says what its regression can tell apart**:
+  `SysidResult.identifiability` is the `IdentifiabilityReport` of a fit's own
+  design on the samples it fit. `identify_closed_loop` fills it (parameters
+  `<joint>.K_t`, `.load_offset`, `.damping`, `.friction`) and adds a warning
+  naming the directions the data cannot see when the window does not identify
+  all four.
 - **A robot as a block a model format can name**: `robot.RobotBlock(robot, q0,
   qd0)` is the robot's MJX dynamics with `tau` in and `q`, `qd` out and its
   parameters as dynamic parameters; `robot.KINDS` names it `"jaxterity.Robot"`
