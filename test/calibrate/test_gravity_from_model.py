@@ -264,3 +264,86 @@ def test_an_unknown_gravity_mode_is_refused():
     ):
         with pytest.raises(CalibrationError, match="gravity"):
             call()
+
+
+def test_the_elbow_log_holds_a_pose_its_offset_does_not_carry(elbow_by_proxy):
+    """Why the proxy's replay drifts: the field log sits where gravity needs more
+    holding torque than the scale and offset fitted at the commissioning pose give."""
+    import mujoco
+
+    from jaxterity.calibrate.closed_loop import _gravity_torque
+
+    baseline, _card, row, _standing, log = elbow_by_proxy
+    model = mujoco.MjModel.from_xml_string(baseline.to_mjcf())
+    held = _gravity_torque(model, log)
+    effort = row.K_t * log.load_proxy + row.load_offset
+    assert float(np.mean(held)) == pytest.approx(-0.2245, abs=5e-4)
+    assert float(np.mean(effort)) == pytest.approx(-0.1777, abs=5e-4)
+
+
+def test_how_much_holding_torque_the_duty_shows_is_not_identified():
+    """A free share of the model's gravity torque, fitted beside the proxy, comes
+    out differently on the elbow's two captures: neither 0 nor 1, and not one
+    value. So ``gravity="model"`` takes the model's gravity whole."""
+    import mujoco
+
+    from jaxterity.calibrate.closed_loop import (
+        _filtered_derivatives,
+        _gravity_torque,
+        _rigid_body_torque,
+    )
+
+    baseline = zoo.load("so100")
+    model = mujoco.MjModel.from_xml_string(baseline.to_mjcf())
+    shares = []
+    for kind in ("commanded", "validation"):
+        log = load_commanded_capture(
+            _DATA / f"{kind}_{_ELBOW}.json", baseline, calibration=_CALIB
+        )
+        qd, qdd = _filtered_derivatives(log, 6.0)
+        tau, _, _ = _rigid_body_torque(baseline, log, qd, qdd)
+        design = np.column_stack(
+            [
+                log.load_proxy,
+                np.ones(log.n_samples),
+                _gravity_torque(model, log),
+                -qd,
+                -np.tanh(qd / 0.05),
+            ]
+        )[: int(0.7 * log.n_samples)]
+        target = tau[: design.shape[0]]
+        coef, *_ = np.linalg.lstsq(design, target, rcond=None)
+        resid = target - design @ coef
+        s2 = float(resid @ resid) / (design.shape[0] - design.shape[1])
+        se = float(np.sqrt(s2 * np.linalg.pinv(design.T @ design)[2, 2]))
+        shares.append((float(coef[2]), se))
+    (commissioning, se_c), (field, se_f) = shares
+    assert commissioning == pytest.approx(0.65, abs=0.01)
+    assert field == pytest.approx(0.49, abs=0.01)
+    assert commissioning - field > 3.0 * np.hypot(se_c, se_f)
+
+
+def test_on_the_elbow_field_log_the_model_gravity_costs_held_out_torque_error(
+    elbow_by_proxy, elbow_by_model
+):
+    """The trade: the replay holds the pose, but on the log's held-out tail, where
+    the torque score refits the proxy's scale and offset, the fits given the
+    model's gravity predict the servo's torque worse than the proxy's."""
+    scores = {}
+    for gravity, (baseline, card, row, standing, log) in (
+        ("proxy", elbow_by_proxy),
+        ("model", elbow_by_model),
+    ):
+        calibration = {"K_t": row.K_t, "load_offset": row.load_offset}
+        fits = {
+            "current": card,
+            "torque": identify_closed_loop(baseline, log, gravity=gravity),
+            "replay": identify_simulation_error(
+                standing, log, **calibration, gravity=gravity
+            ),
+        }
+        review = compare_fits(standing, fits, log, gravity=gravity)
+        scores[gravity] = {label: review.rms[label][_ELBOW] for label in fits}
+    for label in ("current", "torque", "replay"):
+        assert 0.055 <= scores["proxy"][label] <= 0.057
+        assert 0.062 <= scores["model"][label] <= 0.065

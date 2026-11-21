@@ -288,11 +288,22 @@ Each entry has the same shape:
   - The brownout fires on an **aged-battery scenario** (real `R_int` × wear; a
     healthy bench pack won't brown out a realistic floor), and the overlay video
     is a rendered dashboard (+ Rerun `.rrd`), not a 3D Rerun-viewer capture.
-  - **Gravity-loaded joints are weakly identified** by this excitation: the
-    duty-cycle `load` proxy represents a large quasi-static gravity holding torque
-    poorly, so the held-out improvement is modest (elbow ~16%) versus a
-    gravity-neutral, dynamically-excited joint (shoulder_pan ~45%). Coulomb
-    friction has a near-zero gradient and is held when its fit is non-positive.
+  - **Gravity-loaded joints are weakly identified** by this excitation when the
+    duty-cycle `load` proxy carries the holding torque (`gravity="proxy"`, the
+    default): it represents a large quasi-static gravity torque poorly, so the
+    held-out improvement is modest (elbow ~16%) versus a gravity-neutral,
+    dynamically-excited joint (shoulder_pan ~45%), and the elbow's Coulomb
+    friction has a near-zero gradient (its field log fits it at -0.0015 N·m,
+    standard error 0.0024; held, and the fit's warnings say so). Given the
+    model's gravity torque at each logged pose instead (`gravity="model"`), the
+    elbow's commissioning fit puts Coulomb friction at 0.0117 N·m (95 %
+    interval 0.0072 to 0.0162) and its held-out torque error at 0.0442 N·m,
+    against 0.0463 with the proxy's. Its held-out *reduction* reads 38 %, but
+    against the frictionless model in the same mode, so the two modes'
+    reductions do not compare. How much of the holding torque the duty does
+    show is not identified by these captures: a free share of the model's
+    gravity, fitted beside the proxy, comes out 0.65 on the commissioning
+    capture and 0.49 on the field log (standard errors 0.03 and 0.04). So `"model"` takes it whole, and the default stays `"proxy"`.
   - The real serial bus is driven **read-only + commanded position-mode capture**
     on-device (validated); `SerialBusLink.run_excitation` (in-process drive) stays
     a stub by design — the Pi lacks the JAX/MJX stack, so the supported route is
@@ -405,7 +416,10 @@ Each entry has the same shape:
   signal against a band (`calibrate.replay_parity`);
   `calibrate.identify_simulation_error` fits damping and friction to that
   replay, with the measurement calibration the replay uses held, and reports
-  its held-out torque error beside its replay error.
+  its held-out torque error beside its replay error. With `gravity="model"`
+  the checkup, the fits and the replay take a joint's holding torque from the
+  robot's gravity at each logged pose (`JointCheckup.gravity` records it, and a
+  drift series that changes it says so).
 - **What doesn't**:
   - **A clipped interval is the Wald interval cut at zero**, not an interval
     from a fit on a transformed parameter: it keeps the Wald interval's
@@ -424,13 +438,25 @@ Each entry has the same shape:
     rad, velocity 0.20 rad/s) at a held-out torque error of 0.180 N·m, between
     the current fit's and the frictionless model's (0.192). Which error accepts
     a fit is the user's call; each fit reports both. A torque fit constrained
-    to the band is not offered. The elbow's field log
-    (`validation_elbow_flex`) is replayed inside its position band by no fit:
+    to the band is not offered.
+  - **The elbow's field log replays inside its band only with the model's
+    gravity.** With the duty proxy carrying the holding torque, the elbow's
+    log (`validation_elbow_flex`, the twin of its checkup on
+    `commanded_elbow_flex`) is replayed inside its position band by no fit:
     the current fit, the torque fit and the replay fit all leave it at 0.26 s
     (0.187, 0.187 and 0.185 rad against 0.067), and the replay fit leaves
-    Coulomb friction at zero. The elbow is gravity-loaded, and the duty proxy
-    carries its holding torque poorly (the gravity-loaded joints above). Two
-    logs of two joints of one unit: nothing here generalises them.
+    Coulomb friction at zero. The log holds the arm at a pose that needs
+    0.225 N·m against gravity on average, and the proxy's scale and offset
+    fitted at the commissioning pose give it 0.178. With `gravity="model"` all three stay
+    inside both bands and never leave them (position 0.0276, 0.0355 and
+    0.0276 rad), and the replay fit's Coulomb friction comes off zero
+    (0.0207 N·m, identified, no bound hit). What that costs: on the log's
+    held-out tail, where the torque score refits the proxy's scale and offset,
+    those fits predict the servo's torque worse than the proxy-carried ones
+    (0.062 to 0.065 against 0.055 to 0.056 N·m), as a duty that shows part of
+    the gravity torque would make them. Two logs of two joints of one unit:
+    nothing here generalises them, and the other gravity-loaded joints
+    (shoulder_lift, wrist_flex) have no field log.
   - **The replay holds the other joints locked**, as servos in position mode
     hold them: a unit whose other joints yield under the moving joint's
     reaction is not modelled. The replay is sensitive to that choice: letting
