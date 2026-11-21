@@ -424,8 +424,13 @@ Each entry has the same shape:
     rad, velocity 0.20 rad/s) at a held-out torque error of 0.180 N·m, between
     the current fit's and the frictionless model's (0.192). Which error accepts
     a fit is the user's call; each fit reports both. A torque fit constrained
-    to the band is not offered. One log of one joint of one unit: nothing here
-    generalises it.
+    to the band is not offered. The elbow's field log
+    (`validation_elbow_flex`) is replayed inside its position band by no fit:
+    the current fit, the torque fit and the replay fit all leave it at 0.26 s
+    (0.187, 0.187 and 0.185 rad against 0.067), and the replay fit leaves
+    Coulomb friction at zero. The elbow is gravity-loaded, and the duty proxy
+    carries its holding torque poorly (the gravity-loaded joints above). Two
+    logs of two joints of one unit: nothing here generalises them.
   - **The replay holds the other joints locked**, as servos in position mode
     hold them: a unit whose other joints yield under the moving joint's
     reaction is not modelled. The replay is sensitive to that choice: letting
