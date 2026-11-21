@@ -38,6 +38,9 @@ WHAT IS IDENTIFIABLE (declared honestly, per CONTEXT invariant 4).  Viscous damp
 ``b`` is the dominant identifiable channel (the duty load tracks velocity strongly).
 Coulomb friction ``tau_c`` has a near-zero gradient and is reported but typically
 small; it is *held* (left at the robot's own value) when its fit is not positive.
+On a gravity-loaded joint the duty proxy shows the holding torque poorly;
+``gravity="model"`` gives the fit the robot's own gravity torque at each logged
+pose.
 ``K_t``/``c0`` are measurement-side calibrations of the duty proxy, not plant
 parameters, and are returned in :attr:`SysidResult.residuals`, not bound onto the
 robot. The fit quality is reported as the held-out torque-prediction error
@@ -91,6 +94,47 @@ _DEFAULT_TRAIN_FRAC = 0.7
 #: The provenance record :func:`identify_closed_loop` writes onto a robot it calibrates.
 RECIPE_NAME = "active.closed_loop"
 RECIPE_VERSION = "1.0"
+#: Where a fit and a replay take the joint's gravity torque from. ``"proxy"``:
+#: the duty proxy's scale and offset carry it, as they carry the rest of the
+#: servo's torque. ``"model"``: the robot's own gravity torque at each logged
+#: pose (MuJoCo's bias force at rest) is part of the servo's torque, and the
+#: proxy carries what is left.
+GRAVITY_MODES = ("proxy", "model")
+
+
+def _check_gravity(gravity: Any, caller: str) -> bool:
+    """Whether ``gravity`` asks for the model's gravity torque; refuses a bad mode."""
+    if not isinstance(gravity, str) or gravity not in GRAVITY_MODES:
+        raise CalibrationError(
+            f"{caller}: gravity must be one of {GRAVITY_MODES}, got {gravity!r}. "
+            '"proxy" leaves the holding torque to the duty proxy; "model" takes '
+            "it from the robot's model at each logged pose."
+        )
+    return gravity == "model"
+
+
+def _gravity_torque(model: Any, capture: CommandedCapture) -> np.ndarray:
+    """The model's gravity torque on the excited joint at each logged pose, N·m.
+
+    MuJoCo's bias force on the joint at rest (``qfrc_bias`` with zero velocity),
+    the other joints at the capture's pose: the torque that holds the logged
+    position, in the sign of the joint torque inverse dynamics returns.
+    """
+    import mujoco
+
+    data = mujoco.MjData(model)
+    for name, value in zip(capture.dof_names, capture.pose_rad):
+        data.qpos[int(model.joint(name).qposadr[0])] = float(value)
+    qadr = int(model.joint(capture.joint).qposadr[0])
+    dof = int(model.joint(capture.joint).dofadr[0])
+    out = np.empty(capture.n_samples)
+    for i, q in enumerate(np.asarray(capture.q, dtype=float)):
+        data.qpos[qadr] = q
+        data.qvel[:] = 0.0
+        mujoco.mj_fwdPosition(model, data)
+        mujoco.mj_fwdVelocity(model, data)
+        out[i] = data.qfrc_bias[dof]
+    return out
 
 
 @dataclasses.dataclass(frozen=True)
@@ -296,7 +340,12 @@ def _filtered_derivatives(
 
 
 def _rigid_body_torque(
-    robot: Robot, capture: CommandedCapture, qd: np.ndarray, qdd: np.ndarray
+    robot: Robot,
+    capture: CommandedCapture,
+    qd: np.ndarray,
+    qdd: np.ndarray,
+    *,
+    gravity: bool = False,
 ) -> tuple[np.ndarray, float, float]:
     """Per-sample rigid-body joint torque on the excited DOF via MJX inverse dynamics.
 
@@ -304,9 +353,12 @@ def _rigid_body_torque(
     excited joint moves). Returns ``tau_rb`` (M q'' + C q' + g) on the excited DOF
     **without** the model's joint damping and friction loss, which ``mj_inverse``
     would otherwise fold in, so a fit against it identifies the joint's whole
-    friction rather than what is left on top of the model's. Also returns the
-    model's own damping (N·m·s/rad) and friction loss (N·m) on that DOF: the
-    incoming model's friction, for baselines.
+    friction rather than what is left on top of the model's. With ``gravity``
+    the model's gravity torque at each logged pose is taken out too
+    (:func:`_gravity_torque`): what is left is the torque the duty proxy must
+    show when the model carries the holding torque. Also returns the model's
+    own damping (N·m·s/rad) and friction loss (N·m) on that DOF: the incoming
+    model's friction, for baselines.
     """
     import mujoco
 
@@ -330,6 +382,8 @@ def _rigid_body_torque(
         data.qacc[j] = qdd[i]
         mujoco.mj_inverse(mj, data)
         tau_rb[i] = data.qfrc_inverse[j]
+    if gravity:
+        tau_rb = tau_rb - _gravity_torque(mj, capture)
     return tau_rb, damping, friction
 
 
@@ -393,6 +447,7 @@ def identify_closed_loop(
     eps: float = _DEFAULT_EPS,
     train_frac: float = _DEFAULT_TRAIN_FRAC,
     prior: "GaussianPrior | None" = None,
+    gravity: str = "proxy",
 ) -> SysidResult:
     """Identify a joint's viscous/Coulomb friction from a commanded-excitation capture.
 
@@ -411,6 +466,16 @@ def identify_closed_loop(
     :attr:`SysidResult.residuals`). ``K_t``/``c0`` are measurement calibrations and
     are reported, not bound. Fit quality is the held-out torque-prediction error
     reduction versus the incoming model — the validation metric.
+
+    A gravity-loaded joint's holding torque is large and quasi-static, and a
+    geared servo's duty proxy shows it poorly, so ``c0`` fitted at one pose
+    misstates it at another. ``gravity="model"`` takes it from the robot
+    instead: the regression's left side is ``tau_rb - g(q)``, ``g`` the model's
+    gravity torque at each logged pose (MuJoCo's bias force at rest), so the
+    proxy's ``K_t``/``c0`` and the friction fit what is left. ``K_t``/``c0``
+    then mean that: a replay with them must add the same gravity torque
+    (:func:`~jaxterity.calibrate.replay_commanded_capture` with
+    ``gravity="model"``). On a joint gravity does not load, both modes agree.
 
     Args
     ----
@@ -438,6 +503,10 @@ def identify_closed_loop(
         informative prior pulls a weakly identified unit toward its mean and
         narrows its interval; a vague prior leaves the fit as it was. ``None``
         (default): the data alone.
+    gravity : str
+        ``"proxy"`` (default): the duty proxy's scale and offset carry the
+        joint's gravity torque. ``"model"``: the robot's gravity torque at each
+        logged pose is given, and the proxy carries what is left (above).
 
     Returns
     -------
@@ -448,7 +517,9 @@ def identify_closed_loop(
         (readable via :meth:`SysidResult.interval`); ``bounds`` ``(0, inf)``
         for each, so ``interval(bounded=True)`` never reaches below zero;
         ``residuals`` carrying the held-out RMS baseline/fitted, the reduction
-        fraction, ``K_t``, ``c0``, and which channels were held;
+        fraction, ``K_t``, ``c0``, how many channels were held
+        (``n_held_channels``) and ``gravity_from_model`` (1.0 when the model
+        gave the gravity torque, 0.0 when the proxy carried it);
         ``identifiability``, the
         :class:`~jaxterity.sysid.IdentifiabilityReport` of the regression's
         design on the training window, its parameters named
@@ -462,7 +533,8 @@ def identify_closed_loop(
     ------
     CalibrationError
         If the capture is too short to split, the regression gives non-finite
-        coefficients, or ``prior`` holds no damping and friction for the joint.
+        coefficients, ``prior`` holds no damping and friction for the joint, or
+        ``gravity`` is not ``"proxy"`` or ``"model"``.
 
     Examples
     --------
@@ -475,7 +547,15 @@ def identify_closed_loop(
     >>> fit = identify_closed_loop(robot, cap)  # doctest: +SKIP
     >>> fit.identifiability.identifiable, fit.identifiability.rank  # doctest: +SKIP
     (True, 4)
+    >>> elbow = load_commanded_capture(
+    ...     "commanded_elbow_flex.json", robot, calibration="calibration_final.json"
+    ... )  # doctest: +SKIP
+    >>> identify_closed_loop(robot, elbow, gravity="model").residuals[
+    ...     "gravity_from_model"
+    ... ]  # doctest: +SKIP
+    1.0
     """
+    by_model = _check_gravity(gravity, "identify_closed_loop")
     n = capture.n_samples
     if n < 20:
         raise CalibrationError(
@@ -483,7 +563,7 @@ def identify_closed_loop(
             "fit and hold out a test split."
         )
     qd, qdd = _filtered_derivatives(capture, fc)
-    tau_rb, b0, tau_c0 = _rigid_body_torque(robot, capture, qd, qdd)
+    tau_rb, b0, tau_c0 = _rigid_body_torque(robot, capture, qd, qdd, gravity=by_model)
     load_proxy = capture.load_proxy
 
     ntr = max(10, int(train_frac * n))
@@ -572,6 +652,7 @@ def identify_closed_loop(
         "viscous_damping": b,
         "coulomb_friction": tau_c,
         "n_held_channels": float(len(held)),
+        "gravity_from_model": float(by_model),
     }
     return SysidResult(
         fitted=fitted,
@@ -628,6 +709,7 @@ def cross_trajectory_validation(
     *,
     fc: float = _DEFAULT_FC,
     eps: float = _DEFAULT_EPS,
+    gravity: str = "proxy",
 ) -> dict[str, float]:
     """Test whether an identified fit generalizes to a *different* real trajectory.
 
@@ -660,16 +742,28 @@ def cross_trajectory_validation(
     fc, eps : float
         Derivative low-pass cutoff (Hz) and Coulomb smoothing velocity (rad/s);
         match the fit's settings.
+    gravity : str
+        ``"proxy"`` (default) or ``"model"``: where the score takes the joint's
+        gravity torque from, as :func:`identify_closed_loop` takes it. Score a
+        fit in the mode it was made in.
 
     Returns
     -------
     dict[str, float]
         ``rms_baseline`` / ``rms_fitted`` (N·m, on the validation capture) and the
         ``reduction`` fraction (> 0 ⇒ the plant fit generalizes to new motion).
+
+    Raises
+    ------
+    CalibrationError
+        If ``fit`` carries no fitted parameters or ``gravity`` is unknown.
     """
+    by_model = _check_gravity(gravity, "cross_trajectory_validation")
     joint = validation.joint
     qd, qdd = _filtered_derivatives(validation, fc)
-    tau_rb, b0, tau_c0 = _rigid_body_torque(robot, validation, qd, qdd)
+    tau_rb, b0, tau_c0 = _rigid_body_torque(
+        robot, validation, qd, qdd, gravity=by_model
+    )
     # A channel the fit held keeps the robot's own value, as apply_to leaves it.
     plant = plant_parameters(fit)
     b = plant.get(f"{joint}.damping", b0)
@@ -706,6 +800,7 @@ def simulate_commanded_capture(
     seed: int = 0,
     fc: float = _DEFAULT_FC,
     eps: float = _DEFAULT_EPS,
+    gravity: str = "proxy",
 ) -> CommandedCapture:
     """A commanded-excitation capture of a simulated unit, as the fit would read it.
 
@@ -753,17 +848,25 @@ def simulate_commanded_capture(
     fc, eps : float
         Derivative low-pass cutoff (Hz) and Coulomb smoothing velocity (rad/s);
         match the fit's.
+    gravity : str
+        ``"proxy"`` (default): the proxy shows all the torque the servo
+        delivers. ``"model"``: a servo whose proxy does not show its holding
+        torque: the proxy carries the delivered torque less the robot's gravity
+        torque at each pose, as :func:`identify_closed_loop` with
+        ``gravity="model"`` reads it.
 
     Returns
     -------
     CommandedCapture
         The capture; ``meta["simulated"]`` is True, and ``source_hash`` digests
-        the unit's handle and every argument.
+        the unit's handle and every argument (``meta["gravity"]`` is there
+        only when ``"model"``, so a default capture's hash is unchanged).
 
     Raises
     ------
     CalibrationError
-        If ``joint`` is not a DOF of ``robot`` or the capture is too short.
+        If ``joint`` is not a DOF of ``robot``, the capture is too short, or
+        ``gravity`` is unknown.
 
     Units
     -----
@@ -772,6 +875,7 @@ def simulate_commanded_capture(
     from ..checkup.probe import commanded_velocity
     from ..checkup.stability import MULTISINE_KIND
 
+    by_model = _check_gravity(gravity, "simulate_commanded_capture")
     dof_names = dof_joint_names(robot)
     if joint not in dof_names:
         raise CalibrationError(
@@ -801,6 +905,8 @@ def simulate_commanded_capture(
         "noise_nm": noise_nm,
         "seed": seed,
     }
+    if by_model:
+        inputs["gravity"] = "model"
     capture = CommandedCapture(
         joint=joint,
         servo_id={v: k for k, v in LEKIWI_ARM_JOINT_BY_ID.items()}.get(joint, 0),
@@ -815,7 +921,7 @@ def simulate_commanded_capture(
         meta={**inputs, "simulated": True},
     )
     qd, qdd = _filtered_derivatives(capture, fc)
-    tau_rb, b, tau_c = _rigid_body_torque(robot, capture, qd, qdd)
+    tau_rb, b, tau_c = _rigid_body_torque(robot, capture, qd, qdd, gravity=by_model)
     noise = np.random.default_rng(seed).normal(0.0, noise_nm, t.size)
     delivered = tau_rb + b * qd + tau_c * np.tanh(qd / eps) + noise
     return dataclasses.replace(
@@ -937,6 +1043,7 @@ def compare_fits(
     held_out: float = 1.0 - _DEFAULT_TRAIN_FRAC,
     fc: float = _DEFAULT_FC,
     eps: float = _DEFAULT_EPS,
+    gravity: str = "proxy",
 ) -> FitComparison:
     """Score two or more fits on the same held-out window, and say which is better.
 
@@ -962,6 +1069,9 @@ def compare_fits(
     fc, eps : float
         Derivative low-pass cutoff (Hz) and Coulomb smoothing velocity (rad/s);
         match the fits' settings.
+    gravity : str
+        ``"proxy"`` (default) or ``"model"``: where every fit's score takes the
+        joint's gravity torque from (:func:`cross_trajectory_validation`).
 
     Returns
     -------
@@ -971,8 +1081,8 @@ def compare_fits(
     Raises
     ------
     CalibrationError
-        If no fits or captures are given, or ``held_out`` is not a usable
-        fraction.
+        If no fits or captures are given, ``held_out`` is not a usable
+        fraction, or ``gravity`` is unknown.
 
     Units
     -----
@@ -986,6 +1096,7 @@ def compare_fits(
     caps = [captures] if isinstance(captures, CommandedCapture) else list(captures)
     if not named or not caps:
         raise CalibrationError("compare_fits: give at least one fit and one capture.")
+    _check_gravity(gravity, "compare_fits")
     labels = tuple(named)
     rms: dict[str, dict[str, float]] = {label: {} for label in labels}
     reduction: dict[str, dict[str, float]] = {label: {} for label in labels}
@@ -995,7 +1106,9 @@ def compare_fits(
         tail = held_out_window(cap, held_out)
         window[cap.joint] = (float(tail.t[0]), float(tail.t[-1]))
         for label, fit in named.items():
-            score = cross_trajectory_validation(robot, fit, tail, fc=fc, eps=eps)
+            score = cross_trajectory_validation(
+                robot, fit, tail, fc=fc, eps=eps, gravity=gravity
+            )
             rms[label][cap.joint] = score["rms_fitted"]
             reduction[label][cap.joint] = score["reduction"]
             baseline[cap.joint] = score["rms_baseline"]
@@ -1015,6 +1128,7 @@ def compare_fits(
 __all__ = [
     "CommandedCapture",
     "DESIGN_PARAMETERS",
+    "GRAVITY_MODES",
     "FitComparison",
     "compare_fits",
     "held_out_window",

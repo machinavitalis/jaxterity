@@ -6,6 +6,13 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **A gravity-loaded joint's holding torque taken from the model**:
+  `gravity="model"` on `calibrate.identify_closed_loop`, `replay_commanded_capture`,
+  `replay_parity`, `identify_simulation_error`, `cross_trajectory_validation`,
+  `compare_fits`, `simulate_commanded_capture` and `checkup.run_checkup` adds the
+  robot's gravity torque at each logged pose to the servo's, so the duty proxy and
+  the friction fit what is left. `JointCheckup.gravity` records the mode (`"proxy"`,
+  the default, for older reports), and a drift series that changes it says so.
 - **An identification that weighs the replay's error**:
   `calibrate.identify_simulation_error(robot, capture, K_t=, load_offset=)`
   fits a joint's damping and Coulomb friction to the open-loop replay of its

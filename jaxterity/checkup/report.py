@@ -154,6 +154,14 @@ class JointCheckup:
     (``"friction_ci95"``, ``"damping_ci95"``, ``"damping_total_ci95"``) to the
     interval before clipping, and :meth:`interval_note` says it in words; the
     confidence gate judges the width before clipping. ``None``: nothing clipped.
+
+    ``gravity`` says where the fit took the joint's gravity torque from
+    (:func:`~jaxterity.calibrate.identify_closed_loop`'s ``gravity``):
+    ``"proxy"``, the duty proxy's ``K_t`` and ``load_offset`` carry it, or
+    ``"model"``, the robot's gravity torque at each logged pose is part of the
+    servo's torque and ``K_t``/``load_offset`` carry what is left. Replay the
+    twin with the same mode (``replay_parity(..., gravity=row.gravity)``).
+    A report written before the field existed reads as ``"proxy"``.
     """
 
     joint: str
@@ -177,6 +185,7 @@ class JointCheckup:
     validation: dict[str, Any] | None = None
     pose_rad: dict[str, float] | None = None
     clipped: dict[str, tuple[float, float]] | None = None
+    gravity: str = "proxy"
 
     def to_dict(self) -> dict[str, Any]:
         """Plain-JSON form."""
@@ -560,6 +569,7 @@ class CheckupReport:
                 load_offset=float(j["load_offset"]),
                 response_ratio=j["response_ratio"],
                 telemetry_hash=j["telemetry_hash"],
+                gravity=str(j.get("gravity", "proxy")),
             )
             for j in d["joints"]
         )
@@ -1041,7 +1051,9 @@ def _pose_feature(robot, calibration, joint: str, pose_ticks):
         return None, ""
 
 
-def _uncertainty_fields(robot, capture, result, enabled: bool) -> dict:
+def _uncertainty_fields(
+    robot, capture, result, enabled: bool, gravity: str = "proxy"
+) -> dict:
     """Total-uncertainty fields for one joint, or empty when not measured.
 
     Failure to measure the ladder is *not* fatal: a short capture that cannot be
@@ -1058,7 +1070,7 @@ def _uncertainty_fields(robot, capture, result, enabled: bool) -> dict:
     if channel not in result.fitted:
         return {}
     try:
-        entries = fit_stability(robot, capture)
+        entries = fit_stability(robot, capture, gravity=gravity)
         entry = next(e for e in entries if e.channel == channel)
         combined = _total(entry)
     except (CalibrationError, StopIteration):
@@ -1097,7 +1109,11 @@ def _requirements(
 
 
 def _second_capture(
-    robot: Robot, fit: Any, doc: dict | None, calibration: str | None
+    robot: Robot,
+    fit: Any,
+    doc: dict | None,
+    calibration: str | None,
+    gravity: str = "proxy",
 ) -> dict[str, Any] | None:
     """The fit scored on a separately captured trajectory, or None."""
     if doc is None:
@@ -1105,7 +1121,7 @@ def _second_capture(
     from ..calibrate import cross_trajectory_validation
 
     other = load_commanded_capture(doc, robot, calibration=calibration)
-    score = cross_trajectory_validation(robot, fit, other)
+    score = cross_trajectory_validation(robot, fit, other, gravity=gravity)
     return {**score, "telemetry_hash": other.source_hash}
 
 
@@ -1121,6 +1137,7 @@ def run_checkup(
     total_uncertainty: bool = True,
     requirement: float | Mapping[str, float] | None = None,
     validation: Sequence[str | Path] = (),
+    gravity: str = "proxy",
 ) -> CheckupReport:
     """Run the full per-unit checkup from on-device capture files.
 
@@ -1165,6 +1182,14 @@ def run_checkup(
         on the joint (``JointCheckup.validation``) and judged by a
         ``"second-capture"`` gate beside the held-out one. They are not part of
         the pinned protocol.
+    gravity : str
+        ``"proxy"`` (default): each joint's duty proxy carries its gravity
+        torque. ``"model"``: the robot's gravity torque at each logged pose is
+        given to every fit, the sub-window refits and the second capture's
+        score (:func:`~jaxterity.calibrate.identify_closed_loop`), for
+        gravity-loaded joints whose servo shows its holding torque poorly. Each
+        joint records it (``JointCheckup.gravity``); its ``K_t`` and
+        ``load_offset`` replay only in that mode.
 
     Returns
     -------
@@ -1175,9 +1200,13 @@ def run_checkup(
     ------
     CalibrationError
         If no captures are given, a capture cannot be loaded/fit, a requirement
-        is not a fraction in ``[0, 1)`` or names a joint not captured, or a
-        validation capture's joint is not fitted here (or appears twice).
+        is not a fraction in ``[0, 1)`` or names a joint not captured, a
+        validation capture's joint is not fitted here (or appears twice), or
+        ``gravity`` is not ``"proxy"`` or ``"model"``.
     """
+    from ..calibrate.closed_loop import _check_gravity
+
+    _check_gravity(gravity, "run_checkup")
     if not capture_paths:
         raise CalibrationError("run_checkup: no capture files given.")
     docs = [json.loads(Path(path).read_text()) for path in capture_paths]
@@ -1212,7 +1241,7 @@ def run_checkup(
     cal_arg = None if calibration is None else str(calibration)
     for cap_doc in docs:
         cap = load_commanded_capture(cap_doc, robot, calibration=cal_arg)
-        res = identify_closed_loop(robot, cap)
+        res = identify_closed_loop(robot, cap, gravity=gravity)
         r = res.residuals or {}
         held = tuple(
             name
@@ -1222,7 +1251,7 @@ def run_checkup(
             )
             if key not in res.fitted
         )
-        total = _uncertainty_fields(robot, cap, res, total_uncertainty)
+        total = _uncertainty_fields(robot, cap, res, total_uncertainty, gravity)
         clipped = _clipped(res, cap.joint, total)
         j = JointCheckup(
             joint=cap.joint,
@@ -1251,7 +1280,10 @@ def run_checkup(
             response_ratio=_response_ratio(cap_doc, cap.q),
             telemetry_hash=res.telemetry_hash,
             requirement=requirements.get(cap.joint),
-            validation=_second_capture(robot, res, second.get(cap.joint), cal_arg),
+            validation=_second_capture(
+                robot, res, second.get(cap.joint), cal_arg, gravity
+            ),
+            gravity=gravity,
             pose_rad=(
                 {name: float(v) for name, v in zip(cap.dof_names, cap.pose_rad)}
                 if calibration is not None and cap_doc.get("pose_ticks")

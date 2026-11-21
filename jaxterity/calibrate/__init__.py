@@ -29,6 +29,7 @@ from .active import (
 )
 from .battery import BusLoadCapture, fit_battery_sag, load_bus_load_trace
 from .closed_loop import (
+    GRAVITY_MODES,
     CommandedCapture,
     FitComparison,
     compare_fits,
@@ -82,6 +83,7 @@ __all__ = [
     "active_identify",
     "dof_joint_names",
     "CommandedCapture",
+    "GRAVITY_MODES",
     "load_commanded_capture",
     "identify_closed_loop",
     "cross_trajectory_validation",

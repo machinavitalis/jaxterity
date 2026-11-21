@@ -159,3 +159,32 @@ def test_a_card_without_the_new_fields_still_loads():
     assert old.joints[0].pose_rad is None and old.joints[0].requirement is None
     assert old.joints[0].validation is None
     assert old.unit_handle == card.unit_handle  # derived, so an old card has one
+
+
+def test_a_series_that_changes_where_its_fit_takes_gravity_from_says_so(tmp_path):
+    """The same capture, fitted with the proxy's gravity, then with the model's:
+    the elbow's damping moves past any threshold, and that is method, not wear."""
+    store = CheckupStore(tmp_path)
+    capture = [_LEKIWI / "commanded_elbow_flex.json"]
+    for gravity in ("proxy", "model"):
+        store.save(
+            run_checkup(
+                capture,
+                serial="LK-0001",
+                calibration=_CALIB,
+                now="2026-01-01T00:00:00+00:00",
+                total_uncertainty=False,
+                gravity=gravity,
+            )
+        )
+    alerts = store.alerts("LK-0001", _THRESHOLD)
+    (alert,) = (a for a in alerts if a.series == "elbow_flex.damping")
+    assert alert.run == 2 and alert.change > _THRESHOLD
+    assert alert.warnings == (
+        "run 1 → run 2: elbow_flex: the fit took its gravity torque from the proxy, "
+        "then from the model",
+    )
+    assert "the fits took the gravity torque differently" in alert.summary()
+    assert "capture protocol" not in alert.summary()
+    (line,) = store.drift_warnings("LK-0001")
+    assert line.startswith("run 1 → run 2: elbow_flex: the fit took its gravity")

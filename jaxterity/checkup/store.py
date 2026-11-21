@@ -55,8 +55,10 @@ class DriftAlert:
         The relative threshold it crossed.
     warnings : tuple[str, ...]
         What differs in method between run 1 and ``run`` (each capture-protocol
-        difference, or a missing pin): empty when the two ran the same
-        protocol, the only case in which the change is drift alone.
+        difference, a missing pin, or a joint whose fits took its gravity
+        torque differently, ``JointCheckup.gravity``): empty when the two ran
+        the same protocol and fit, the only case in which the change is drift
+        alone.
     pose_changed : bool
         The joint's held pose (or excitation center) differs between the two.
     pose : dict[str, float] | None
@@ -90,10 +92,13 @@ class DriftAlert:
             f"{self.series}: {self.change:+.0%} at run {self.run} vs run 1 "
             f"(threshold {self.threshold:.0%})"
         )
+        refit = [w for w in self.warnings if _GRAVITY_CHANGED in w]
         if self.pose_changed:
             line += "; the pose changed between them"
-        elif self.warnings:
+        elif len(refit) < len(self.warnings):
             line += "; the capture protocol changed between them"
+        if refit:
+            line += "; the fits took the gravity torque differently"
         if self.pose is not None:
             ratio = self.pose["normalized_ratio"]
             verdict = (
@@ -103,6 +108,22 @@ class DriftAlert:
             )
             line += f"; damping per pose feature moved {ratio:.2f}x: {verdict}"
         return line + "."
+
+
+#: The words a method warning uses when two runs' fits took a joint's gravity
+#: torque differently (one from the duty proxy, one from the model).
+_GRAVITY_CHANGED = "fit took its gravity torque from"
+
+
+def _gravity_differences(first: CheckupReport, later: CheckupReport) -> tuple[str, ...]:
+    """Each joint whose two fits took its gravity torque differently, in words."""
+    before = {j.joint: j.gravity for j in first.joints}
+    return tuple(
+        f"{j.joint}: the {_GRAVITY_CHANGED} the {before[j.joint]}, then from the "
+        f"{j.gravity}"
+        for j in later.joints
+        if j.joint in before and before[j.joint] != j.gravity
+    )
 
 
 def _matches(key: str, series: str) -> bool:
@@ -347,16 +368,20 @@ class CheckupStore:
         first: CheckupReport, later: CheckupReport, run: int
     ) -> tuple[str, ...]:
         """The method differences between run 1 and run ``run``, one per line."""
+        refit = tuple(
+            f"run 1 → run {run}: {d}" for d in _gravity_differences(first, later)
+        )
         if first.protocol is None or later.protocol is None:
             unpinned = [i for i, r in ((1, first), (run, later)) if r.protocol is None]
             return (
                 f"run(s) {', '.join(map(str, unpinned))} carry no capture protocol; "
                 f"run 1 and run {run} cannot be shown to share a method.",
+                *refit,
             )
         if later.protocol.matches(first.protocol):
-            return ()
+            return refit
         differences = later.protocol.differences(first.protocol) or ("hash differs",)
-        return tuple(f"run 1 → run {run}: {d}" for d in differences)
+        return (*(f"run 1 → run {run}: {d}" for d in differences), *refit)
 
     def pose_attribution(
         self, serial: str, *, calibration: str | Path | dict | None = None
@@ -458,6 +483,13 @@ class CheckupStore:
                 "series across that boundary mixes drift with method change."
             )
             start = i + 1
+        for i in range(1, len(runs)):
+            refit = _gravity_differences(runs[i - 1], runs[i])
+            if refit:
+                warnings.append(
+                    f"run {i} → run {i + 1}: {'; '.join(refit)}; the series across "
+                    "that boundary mixes drift with method change."
+                )
         return tuple(warnings)
 
 

@@ -575,6 +575,26 @@ On this log the torque fit leaves the position band within a second and the
 replay fit never leaves either band, at a higher held-out torque error; each
 fit's result says both. The replay locks the other joints at the log's pose.
 
+A gravity-loaded joint (the elbow, the shoulder lift) holds a large torque its
+servo's duty proxy shows poorly, so an offset fitted at one pose is wrong at
+another and the replay drifts. Give the checkup, the fits and the replay the
+model's own gravity torque at each logged pose, and replay a row in its mode:
+
+```python
+elbow_card = run_checkup([d / "commanded_elbow_flex.json"], serial="LK-0001",
+                         calibration=cal, gravity="model")
+row = elbow_card.joints[0]                      # row.gravity == "model"
+calibration = {"K_t": row.K_t, "load_offset": row.load_offset, "gravity": row.gravity}
+twin = elbow_card.apply_to(robot)
+elbow = load_commanded_capture(d / "validation_elbow_flex.json", twin, calibration=cal)
+replay = identify_simulation_error(twin, elbow, **calibration)
+print(replay_parity(replay.apply_to(twin), elbow, **calibration).within_band())  # both True
+```
+
+On the elbow's field log every fit stays inside its bands this way; with the
+proxy carrying the gravity every fit leaves the position band at 0.26 s. A
+row's `K_t` and offset replay only in the mode they were fitted in.
+
 8. **A prior on a new unit's friction**: `identify_closed_loop(robot, capture,
    prior=GaussianPrior(keys, mean, covariance))` (`jaxterity.calibrate`) fits
    the joint's damping and friction as the Gaussian posterior given the capture,

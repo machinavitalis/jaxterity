@@ -569,6 +569,7 @@ def fit_stability(
     *,
     windows: int = 3,
     window_fraction: float = 0.625,
+    gravity: str = "proxy",
 ) -> tuple[StabilityOfFit, ...]:
     """Re-fit a capture over sliding sub-windows and report the spread.
 
@@ -588,6 +589,9 @@ def fit_stability(
         Number of sub-windows (>= 2).
     window_fraction : float
         Each sub-window's length as a fraction of the capture (in (0, 1)).
+    gravity : str
+        ``"proxy"`` (default) or ``"model"``: where every fit takes the joint's
+        gravity torque from (:func:`jaxterity.calibrate.identify_closed_loop`).
 
     Returns
     -------
@@ -616,7 +620,7 @@ def fit_stability(
         raise CalibrationError(
             f"fit_stability: window_fraction must lie in (0, 1), got {window_fraction}."
         )
-    full_result = identify_closed_loop(robot, capture)
+    full_result = identify_closed_loop(robot, capture, gravity=gravity)
     intervals = full_result.interval(0.95) or {}
 
     n = capture.n_samples
@@ -637,7 +641,7 @@ def fit_stability(
             q=capture.q[start : start + span],
             load_proxy=capture.load_proxy[start : start + span],
         )
-        result = identify_closed_loop(robot, sliced)
+        result = identify_closed_loop(robot, sliced, gravity=gravity)
         for channel in per_channel:
             if channel in result.fitted:
                 per_channel[channel].append(float(result.fitted[channel]))

@@ -53,6 +53,8 @@ from .closed_loop import (
     _DEFAULT_FC,
     _DEFAULT_TRAIN_FRAC,
     CommandedCapture,
+    _check_gravity,
+    _gravity_torque,
     cross_trajectory_validation,
     held_out_window,
 )
@@ -102,8 +104,18 @@ def _held_model(robot: Any, capture: CommandedCapture) -> Any:
     return model
 
 
-def _replay(model: Any, capture: CommandedCapture, K_t: float, load_offset: float):
-    """Drive ``model``'s excited joint with the capture's effort, the rest held."""
+def _replay(
+    model: Any,
+    capture: CommandedCapture,
+    K_t: float,
+    load_offset: float,
+    gravity: np.ndarray | None = None,
+):
+    """Drive ``model``'s excited joint with the capture's effort, the rest held.
+
+    ``gravity``: the model's gravity torque at each logged pose, added to the
+    effort (``gravity="model"``), or ``None`` when the proxy carries it.
+    """
     import mujoco
 
     t = np.asarray(capture.t, dtype=float)
@@ -120,6 +132,8 @@ def _replay(model: Any, capture: CommandedCapture, K_t: float, load_offset: floa
     data.qpos[qadr], data.qvel[dadr] = float(q_log[0]), slope
     hold = data.qpos.copy()
     torque = K_t * np.asarray(capture.load_proxy, dtype=float) + load_offset
+    if gravity is not None:
+        torque = torque + gravity
     q, qd = np.empty(len(t)), np.empty(len(t))
     q[0], qd[0] = data.qpos[qadr], data.qvel[dadr]
     timestep = float(model.opt.timestep)
@@ -147,6 +161,7 @@ def replay_commanded_capture(
     *,
     K_t: float,
     load_offset: float,
+    gravity: str = "proxy",
 ) -> tuple[np.ndarray, np.ndarray]:
     """The excited joint's motion when the capture's logged effort drives the robot.
 
@@ -168,6 +183,14 @@ def replay_commanded_capture(
     damping and Coulomb friction are the robot's own (MuJoCo's ``damping`` and
     ``frictionloss``): replay a fit with ``fit.apply_to(robot)``.
 
+    With ``gravity="model"`` the servo's torque also carries the robot's own
+    gravity torque at each logged pose (MuJoCo's bias force at rest, held over
+    each interval like the effort), as
+    :func:`~jaxterity.calibrate.identify_closed_loop` with ``gravity="model"``
+    fits ``K_t`` and the offset to: the joint then holds the logged pose
+    against gravity, and the proxy drives what is left. Replay a fit in the
+    mode its ``K_t`` and offset were fitted in.
+
     Args
     ----
     robot : Robot | mujoco.MjModel
@@ -181,6 +204,9 @@ def replay_commanded_capture(
         N·m per unit of the duty proxy.
     load_offset : float
         N·m added to the scaled proxy.
+    gravity : str
+        ``"proxy"`` (default): the scaled proxy is the servo's whole torque.
+        ``"model"``: the robot's gravity torque at each logged pose is added.
 
     Returns
     -------
@@ -191,12 +217,14 @@ def replay_commanded_capture(
     Raises
     ------
     CalibrationError
-        If the excited joint is not a joint of ``robot``.
+        If the excited joint is not a joint of ``robot``, or ``gravity`` is not
+        ``"proxy"`` or ``"model"``.
 
     Units
     -----
     rad, rad/s, N·m, s.
     """
+    by_model = _check_gravity(gravity, "replay_commanded_capture")
     try:
         model = _held_model(robot, capture)
     except KeyError as exc:
@@ -204,7 +232,13 @@ def replay_commanded_capture(
             f"replay_commanded_capture: {capture.joint!r} is not a joint of the "
             "robot; replay the capture through the robot it was measured on."
         ) from exc
-    return _replay(model, capture, float(K_t), float(load_offset))
+    return _replay(
+        model,
+        capture,
+        float(K_t),
+        float(load_offset),
+        _gravity_torque(model, capture) if by_model else None,
+    )
 
 
 def _logged(capture: CommandedCapture) -> dict[str, np.ndarray]:
@@ -222,6 +256,7 @@ def replay_parity(
     load_offset: float,
     band_frac: float = BAND_FRAC,
     dwell_s: float = DWELL_S,
+    gravity: str = "proxy",
 ) -> ParityReport:
     """The capture replayed through the robot, each signal judged against its band.
 
@@ -246,6 +281,10 @@ def replay_parity(
         Each signal's band as a fraction of its logged range (default 0.10).
     dwell_s : float
         How long the error must stay outside its band to count (default 0.25 s).
+    gravity : str
+        ``"proxy"`` (default) or ``"model"``: whether the replay adds the
+        robot's gravity torque at each logged pose
+        (:func:`replay_commanded_capture`).
 
     Returns
     -------
@@ -256,14 +295,17 @@ def replay_parity(
     Raises
     ------
     CalibrationError
-        If ``band_frac`` is not in ``(0, 1)`` or ``dwell_s`` is negative.
+        If ``band_frac`` is not in ``(0, 1)``, ``dwell_s`` is negative, or
+        ``gravity`` is unknown.
     """
     if not 0.0 < band_frac < 1.0 or dwell_s < 0.0:
         raise CalibrationError(
             f"replay_parity: band_frac must be in (0, 1) and dwell_s >= 0; got "
             f"{band_frac} and {dwell_s}."
         )
-    q, qd = replay_commanded_capture(robot, capture, K_t=K_t, load_offset=load_offset)
+    q, qd = replay_commanded_capture(
+        robot, capture, K_t=K_t, load_offset=load_offset, gravity=gravity
+    )
     logged = _logged(capture)
     replayed = {"q": q, "qd": qd}
     bands = {name: band_frac * float(np.ptp(v)) for name, v in logged.items()}
@@ -297,6 +339,7 @@ def identify_simulation_error(
     max_iterations: int = 50,
     fc: float = _DEFAULT_FC,
     eps: float = _DEFAULT_EPS,
+    gravity: str = "proxy",
 ) -> SysidResult:
     """Fit a joint's damping and Coulomb friction to its log's replay (output error).
 
@@ -340,6 +383,12 @@ def identify_simulation_error(
     fc, eps : float
         Derivative cutoff (Hz) and Coulomb smoothing (rad/s) of the held-out
         torque score, as :func:`~jaxterity.calibrate.compare_fits` takes them.
+    gravity : str
+        ``"proxy"`` (default) or ``"model"``: whether the replay adds the
+        robot's gravity torque at each logged pose, and the held-out torque
+        score takes it from the model
+        (:func:`replay_commanded_capture`). Give the mode ``K_t`` and
+        ``load_offset`` were fitted in (``JointCheckup.gravity``).
 
     Returns
     -------
@@ -358,7 +407,8 @@ def identify_simulation_error(
         window), the held-out torque score ``held_out_rms_baseline`` /
         ``held_out_rms_fitted`` (N·m) / ``held_out_reduction`` (as
         :func:`~jaxterity.calibrate.compare_fits` scores any fit), ``K_t`` and
-        ``load_offset`` as given, and ``iterations`` / ``replays``.
+        ``load_offset`` as given, ``gravity_from_model`` (1.0 or 0.0), and
+        ``iterations`` / ``replays``.
         ``warnings`` names a parameter the fit left on its bound, a design the
         replay cannot tell apart, and a fit stopped by ``max_iterations``.
 
@@ -366,12 +416,14 @@ def identify_simulation_error(
     ------
     CalibrationError
         If the capture is too short to split, the excited joint is not a joint
-        of ``robot``, or ``start`` names another parameter.
+        of ``robot``, ``start`` names another parameter, or ``gravity`` is
+        unknown.
 
     Units
     -----
     Damping N·m·s/rad, friction N·m, positions rad, velocities rad/s.
     """
+    by_model = _check_gravity(gravity, "identify_simulation_error")
     joint = capture.joint
     keys = tuple(f"{joint}.{c}" for c in _CHANNELS)
     n = capture.n_samples
@@ -415,12 +467,13 @@ def identify_simulation_error(
     scale = {name: float(np.ptp(v)) or 1.0 for name, v in logged.items()}
     model = _held_model(robot, capture)
     dof = int(model.joint(joint).dofadr[0])
+    held_gravity = _gravity_torque(model, window) if by_model else None
     replays = 0
 
     def residual(params: np.ndarray) -> np.ndarray:
         nonlocal replays
         model.dof_damping[dof], model.dof_frictionloss[dof] = params
-        q, qd = _replay(model, window, float(K_t), float(load_offset))
+        q, qd = _replay(model, window, float(K_t), float(load_offset), held_gravity)
         replays += 1
         replayed = {"q": q, "qd": qd}
         return np.concatenate([(replayed[s] - logged[s]) / scale[s] for s in logged])
@@ -489,9 +542,15 @@ def identify_simulation_error(
         K_t=K_t,
         load_offset=load_offset,
         band_frac=band_frac,
+        gravity=gravity,
     )
     torque = cross_trajectory_validation(
-        robot, result, held_out_window(capture, 1.0 - train_frac), fc=fc, eps=eps
+        robot,
+        result,
+        held_out_window(capture, 1.0 - train_frac),
+        fc=fc,
+        eps=eps,
+        gravity=gravity,
     )
     residuals: dict[str, float] = {
         "train_rms_q": float(
@@ -503,6 +562,7 @@ def identify_simulation_error(
         "held_out_reduction": torque["reduction"],
         "K_t": float(K_t),
         "load_offset": float(load_offset),
+        "gravity_from_model": float(by_model),
         "iterations": float(iterations),
         "replays": float(replays),
     }
