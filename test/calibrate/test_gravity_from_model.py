@@ -184,6 +184,53 @@ def test_on_the_elbow_field_log_every_fit_meets_the_band_with_the_model_gravity(
         assert review.reduction[label][_ELBOW] > 0.0
 
 
+def test_with_the_model_gravity_the_elbow_coulomb_friction_comes_out_positive(
+    elbow_by_proxy, elbow_by_model
+):
+    """Leaving the gravity to the proxy pins the elbow's Coulomb friction at zero;
+    given the model's gravity, both logs fit it positive, clear of zero."""
+    baseline, _, by_proxy, _, log = elbow_by_proxy
+    _, _, by_model, _, _ = elbow_by_model
+    assert "friction" not in by_proxy.held and by_proxy.friction < 0.01
+    assert by_model.friction > 2.0 * by_proxy.friction
+
+    torque = identify_closed_loop(baseline, log)
+    assert f"{_ELBOW}.friction" not in torque.fitted
+    assert torque.residuals["coulomb_friction"] < 0.0
+    given = identify_closed_loop(baseline, log, gravity="model")
+    low, high = given.interval()[f"{_ELBOW}.friction"]
+    assert low > 0.0 and float(given.fitted[f"{_ELBOW}.friction"]) > 0.005
+
+    # The fit to the log's replay: on its bound at zero with the proxy's
+    # gravity, inside the box and clear of zero with the model's.
+    _, _, row, standing, _ = elbow_by_proxy
+    pinned = identify_simulation_error(
+        standing, log, K_t=row.K_t, load_offset=row.load_offset
+    )
+    assert float(pinned.fitted[f"{_ELBOW}.friction"]) == 0.0
+    assert any("on its bound" in w for w in pinned.warnings)
+    _, _, row, standing, _ = elbow_by_model
+    free = identify_simulation_error(
+        standing, log, K_t=row.K_t, load_offset=row.load_offset, gravity="model"
+    )
+    assert free.warnings == () and free.identifiability.identifiable
+    assert free.clipped() == {}
+    assert float(free.fitted[f"{_ELBOW}.friction"]) > 0.01
+
+
+def test_a_closed_loop_fit_says_which_channel_it_held_and_why(elbow_by_proxy):
+    """A friction channel that fits non-positive is held, and the result says so."""
+    baseline, _card, _row, _standing, log = elbow_by_proxy
+    fit = identify_closed_loop(baseline, log)
+    assert fit.residuals["n_held_channels"] == 1.0
+    held = [w for w in fit.warnings if "held" in w]
+    assert len(held) == 1
+    assert f"{_ELBOW}.friction" in held[0] and "not positive" in held[0]
+    assert "standard error" in held[0]
+    given = identify_closed_loop(baseline, log, gravity="model")
+    assert not any("held" in w for w in given.warnings)
+
+
 def test_a_checkup_records_how_its_gravity_was_carried(elbow_by_model):
     _baseline, card, row, _standing, _log = elbow_by_model
     again = CheckupReport.from_dict(card.to_dict())

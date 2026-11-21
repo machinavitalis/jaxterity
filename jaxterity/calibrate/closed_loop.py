@@ -37,10 +37,10 @@ values as the frictionless one, not to what is left on top of its calibration.
 WHAT IS IDENTIFIABLE (declared honestly, per CONTEXT invariant 4).  Viscous damping
 ``b`` is the dominant identifiable channel (the duty load tracks velocity strongly).
 Coulomb friction ``tau_c`` has a near-zero gradient and is reported but typically
-small; it is *held* (left at the robot's own value) when its fit is not positive.
-On a gravity-loaded joint the duty proxy shows the holding torque poorly;
-``gravity="model"`` gives the fit the robot's own gravity torque at each logged
-pose.
+small; it is *held* (left at the robot's own value, and named in a warning) when its
+fit is not positive. On a gravity-loaded joint the duty proxy shows the holding
+torque poorly; ``gravity="model"`` gives the fit the robot's own gravity torque at
+each logged pose, and the SO-101 elbow's Coulomb friction then fits positive.
 ``K_t``/``c0`` are measurement-side calibrations of the duty proxy, not plant
 parameters, and are returned in :attr:`SysidResult.residuals`, not bound onto the
 robot. The fit quality is reported as the held-out torque-prediction error
@@ -462,10 +462,11 @@ def identify_closed_loop(
     for ``[K_t, c0, b, tau_c]`` on the first ``train_frac`` of the capture. Viscous
     damping ``b`` and Coulomb ``tau_c`` are the joint's whole friction, not an
     increment over the robot's, and are bound onto the robot (clamped to >= 0; a
-    non-positive raw fit is *held*, left at the robot's own value, and flagged in
-    :attr:`SysidResult.residuals`). ``K_t``/``c0`` are measurement calibrations and
-    are reported, not bound. Fit quality is the held-out torque-prediction error
-    reduction versus the incoming model — the validation metric.
+    non-positive raw fit is *held*, left at the robot's own value, counted in
+    :attr:`SysidResult.residuals` and named in a warning). ``K_t``/``c0`` are
+    measurement calibrations and are reported, not bound. Fit quality is the
+    held-out torque-prediction error reduction versus the incoming model — the
+    validation metric.
 
     A gravity-loaded joint's holding torque is large and quasi-static, and a
     geared servo's duty proxy shows it poorly, so ``c0`` fitted at one pose
@@ -519,7 +520,8 @@ def identify_closed_loop(
         ``residuals`` carrying the held-out RMS baseline/fitted, the reduction
         fraction, ``K_t``, ``c0``, how many channels were held
         (``n_held_channels``) and ``gravity_from_model`` (1.0 when the model
-        gave the gravity torque, 0.0 when the proxy carried it);
+        gave the gravity torque, 0.0 when the proxy carried it); a warning per
+        held channel, with its raw fit and standard error;
         ``identifiability``, the
         :class:`~jaxterity.sysid.IdentifiabilityReport` of the regression's
         design on the training window, its parameters named
@@ -628,19 +630,37 @@ def identify_closed_loop(
     rms_fit = rms((tau_rb - design @ coef)[te])
     reduction = 1.0 - rms_fit / rms_base if rms_base > 0 else 0.0
 
-    # Bind only physically-valid (positive) friction channels; hold the rest.
+    # Bind only physically-valid (positive) friction channels; hold the rest,
+    # and say so: a held channel keeps the robot's own value, not the fit's.
     fitted: dict[str, Any] = {}
     covariance: dict[str, float] = {}
     held: list[str] = []
-    for name, value, v, key in (
-        ("damping", b, var[2], f"{capture.joint}.damping"),
-        ("friction", tau_c, var[3], f"{capture.joint}.friction"),
+    held_warnings: list[str] = []
+    for name, value, v, key, own, unit in (
+        ("damping", b, var[2], f"{capture.joint}.damping", b0, "N·m·s/rad"),
+        ("friction", tau_c, var[3], f"{capture.joint}.friction", tau_c0, "N·m"),
     ):
         if value > 0.0:
             fitted[key] = np.asarray(value)
             covariance[key] = float(v)
         else:
             held.append(name)
+            se = float(np.sqrt(max(float(v), 0.0)))
+            held_warnings.append(
+                f"identify_closed_loop: {key} fits {value:.3g} {unit} (standard "
+                f"error {se:.3g}), not positive, so it is held at the robot's own "
+                f"{own:.3g} {unit}: "
+                + (
+                    "the capture cannot tell it from zero."
+                    if abs(value) < 2.0 * se
+                    else "the capture asks for a value below its physical bound."
+                )
+                + (
+                    ""
+                    if by_model
+                    else ' If gravity loads this joint, try gravity="model".'
+                )
+            )
 
     residuals = {
         "held_out_rms_baseline": rms_base,
@@ -661,7 +681,7 @@ def identify_closed_loop(
         telemetry_hash=capture.source_hash,
         recipe_name=RECIPE_NAME,
         recipe_version=RECIPE_VERSION,
-        warnings=ident_warnings,
+        warnings=(*ident_warnings, *held_warnings),
         # A damper and a Coulomb friction dissipate: neither is below zero.
         bounds={key: (0.0, float("inf")) for key in fitted},
         identifiability=identifiability,

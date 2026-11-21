@@ -593,7 +593,8 @@ print(replay_parity(replay.apply_to(twin), elbow, **calibration).within_band()) 
 
 On the elbow's field log every fit stays inside its bands this way; with the
 proxy carrying the gravity every fit leaves the position band at 0.26 s. A
-row's `K_t` and offset replay only in the mode they were fitted in.
+row's `K_t` and offset replay only in the mode they were fitted in, and a fit
+that holds a non-positive friction channel says so in `fit.warnings`.
 
 8. **A prior on a new unit's friction**: `identify_closed_loop(robot, capture,
    prior=GaussianPrior(keys, mean, covariance))` (`jaxterity.calibrate`) fits
