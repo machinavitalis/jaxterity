@@ -521,7 +521,9 @@ def identify_closed_loop(
         fraction, ``K_t``, ``c0``, how many channels were held
         (``n_held_channels``) and ``gravity_from_model`` (1.0 when the model
         gave the gravity torque, 0.0 when the proxy carried it); a warning per
-        held channel, with its raw fit and standard error;
+        held channel, with its raw fit and why it was held (its standard error
+        where the data sees the channel; that the data cannot tell it apart
+        where the regression is not identifiable);
         ``identifiability``, the
         :class:`~jaxterity.sysid.IdentifiabilityReport` of the regression's
         design on the training window, its parameters named
@@ -636,6 +638,12 @@ def identify_closed_loop(
     covariance: dict[str, float] = {}
     held: list[str] = []
     held_warnings: list[str] = []
+    # A channel the design cannot see (in its null space, or among its weakest when
+    # it is not identifiable) has a value picked by the least squares and a standard
+    # error that means nothing: it is said as unseen, not judged against zero.
+    unseen = {n for d in identifiability.null_space for n, _ in d}
+    if not identifiability.identifiable:
+        unseen |= set(identifiability.weak_params)
     for name, value, v, key, own, unit in (
         ("damping", b, var[2], f"{capture.joint}.damping", b0, "N·m·s/rad"),
         ("friction", tau_c, var[3], f"{capture.joint}.friction", tau_c0, "N·m"),
@@ -647,17 +655,20 @@ def identify_closed_loop(
             held.append(name)
             se = float(np.sqrt(max(float(v), 0.0)))
             held_warnings.append(
-                f"identify_closed_loop: {key} fits {value:.3g} {unit} (standard "
-                f"error {se:.3g}), not positive, so it is held at the robot's own "
-                f"{own:.3g} {unit}: "
+                f"identify_closed_loop: {key} fits {value:.3g} {unit}"
+                + ("" if key in unseen else f" (standard error {se:.3g})")
+                + f", not positive, so it is held at the robot's own {own:.3g} {unit}: "
                 + (
-                    "the capture cannot tell it from zero."
+                    "the capture cannot tell it apart (the regression is not "
+                    "identifiable on the fit window)."
+                    if key in unseen
+                    else "the capture cannot tell it from zero."
                     if abs(value) < 2.0 * se
                     else "the capture asks for a value below its physical bound."
                 )
                 + (
                     ""
-                    if by_model
+                    if by_model or key in unseen
                     else ' If gravity loads this joint, try gravity="model".'
                 )
             )

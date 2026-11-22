@@ -15,7 +15,8 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   the default, for older reports), and a drift series that changes it says so.
 - **A closed-loop fit names a channel it holds**: when `identify_closed_loop` fits
   damping or Coulomb friction non-positive and keeps the robot's own value, a
-  warning in `SysidResult.warnings` gives the raw fit and its standard error.
+  warning in `SysidResult.warnings` gives the raw fit and why: its standard error
+  where the data sees the channel, or that the data cannot tell it apart.
 - **An identification that weighs the replay's error**:
   `calibrate.identify_simulation_error(robot, capture, K_t=, load_offset=)`
   fits a joint's damping and Coulomb friction to the open-loop replay of its

@@ -95,3 +95,19 @@ def test_a_joint_held_still_names_the_pair_it_cannot_tell_apart(robot):
     assert any(
         "not identifiable" in w and "shoulder_pan.damping" in w for w in fit.warnings
     ), fit.warnings
+
+
+def test_a_channel_held_because_the_data_cannot_see_it_says_so(robot):
+    """Held still, the elbow's least squares picks both channels from the
+    regression's null space, non-positive, with a meaningless standard error;
+    each held channel's warning says the capture cannot tell it apart, never
+    that it asks for a value below its bound."""
+    cap = load_commanded_capture(
+        _held_still("commanded_elbow_flex.json"), robot, calibration=_CALIB
+    )
+    fit = identify_closed_loop(robot, cap)
+    held = [w for w in fit.warnings if "so it is held" in w]
+    assert len(held) == fit.residuals["n_held_channels"] == 2
+    for w in held:
+        assert "the capture cannot tell it apart" in w and "not identifiable" in w, w
+        assert "below its physical bound" not in w and "standard error" not in w, w
