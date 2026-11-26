@@ -45,6 +45,7 @@ import jax.numpy as jnp
 import numpy as np
 from jaxonomy import SimulatorOptions
 
+from .. import compiled
 from ..calibrate.active import (
     _DEFAULT_OPTIONS,
     ActiveLink,
@@ -275,7 +276,44 @@ def _fit_layout(
     return tuple(names), np.asarray(prior, dtype=float), np.asarray(lower)
 
 
+def _payload_key(attached, payload, fit, excitation, options):
+    """What decides the payload observer's program: the attached robot's content,
+    the payload's name, the fitted fields, the excitation and the options."""
+    return (
+        "jaxterity.objects.payload.observer",
+        compiled.robot_key(attached),
+        payload.name,
+        tuple(fit),
+        excitation,
+        compiled.options_key(options),
+    )
+
+
 def _payload_observer(
+    attached: Robot,
+    payload: RigidPayload,
+    fit: tuple[str, ...],
+    excitation: Excitation,
+    options: SimulatorOptions,
+):
+    """The jitted payload observer, kept in :mod:`jaxterity.compiled` under
+    :func:`_payload_key` so a second fit of the same robot, payload, fields,
+    excitation and options reuses its compiled program."""
+    return compiled.get(
+        _payload_key(attached, payload, fit, excitation, options),
+        lambda: _build_payload_observer(attached, payload, fit, excitation, options),
+    )
+
+
+def _payload_jacobian(attached, payload, fit, excitation, options):
+    """``jax.jit(jax.jacfwd(observe))`` for the payload observer, kept beside it."""
+    observe, _nq, _nv = _payload_observer(attached, payload, fit, excitation, options)
+    return compiled.jacobian(
+        _payload_key(attached, payload, fit, excitation, options), observe
+    )
+
+
+def _build_payload_observer(
     attached: Robot,
     payload: RigidPayload,
     fit: tuple[str, ...],
@@ -469,10 +507,8 @@ def payload_identifiability(
     excitation = excitation or design_coast_excitation(robot)
     attached = attach_payload(robot, payload)
     names, prior, _ = _fit_layout(payload, tuple(fit))
-    observe, _nq, _nv = _payload_observer(
-        attached, payload, tuple(fit), excitation, options
-    )
-    jac = np.asarray(jax.jit(jax.jacfwd(observe))(jnp.asarray(prior)))
+    observe_jac = _payload_jacobian(attached, payload, tuple(fit), excitation, options)
+    jac = np.asarray(observe_jac(jnp.asarray(prior)))
     return identifiability_from_jacobian(jac, names, cond_max=cond_max)
 
 
@@ -618,6 +654,9 @@ def identify_payload(
         ]
     )
     observe, _nq, _nv = _payload_observer(attached, payload, fit, excitation, options)
+    # One compiled Jacobian, kept beside the observer: the fit and every
+    # bootstrap refit share it.
+    observe_jac = _payload_jacobian(attached, payload, fit, excitation, options)
     # A declared prior's box is enforced whether or not ``bounds`` is on: the
     # physical floor and the semantic bracket are different guarantees.
     fit_lower = lower if (bounds or prior is not None) else None
@@ -631,6 +670,7 @@ def identify_payload(
         lower=fit_lower,
         upper=upper,
         est0=prior_vec,
+        observe_jac=observe_jac,
     )
     estimate = np.asarray(estimate)
     rms = float(np.sqrt(history[-1] / target.size))
@@ -691,6 +731,7 @@ def identify_payload(
         lower=fit_lower,
         upper=upper,
         prior=prior_vec,
+        observe_jac=observe_jac,
     )
     if covariance is not None:
         for pname, value in zip(names, estimate):
@@ -756,8 +797,10 @@ def _payload_covariance(
     lower,
     prior,
     upper=None,
+    observe_jac=None,
 ) -> dict[str, float] | None:
-    """Per-scalar marginal variance for a payload fit, or ``None``."""
+    """Per-scalar marginal variance for a payload fit, or ``None``; every
+    bootstrap refit shares the fit's compiled Jacobian ``observe_jac``."""
     if uncertainty is None:
         return None
     target = np.asarray(target, dtype=float)
@@ -782,6 +825,7 @@ def _payload_covariance(
                 lower=lower,
                 upper=upper,
                 est0=prior,
+                observe_jac=observe_jac,
             )
             return np.asarray(est_star)
 

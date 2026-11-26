@@ -46,6 +46,7 @@ import jaxonomy
 import numpy as np
 from jaxonomy import SimulatorOptions
 
+from .. import compiled
 from ..data.schema import JointTelemetry
 from ..errors import CalibrationError
 from ..robot import Robot
@@ -189,8 +190,42 @@ def design_coast_excitation(
     )
 
 
+def _observer_key(robot, target_params, excitation, options):
+    """What decides the observer's program: the robot's content, the parameters
+    it takes, the excitation (initial state and sample times) and the options."""
+    return (
+        "jaxterity.calibrate.active.observer",
+        compiled.robot_key(robot),
+        tuple(target_params),
+        excitation,
+        compiled.options_key(options),
+    )
+
+
 def _make_observer(robot, target_params, excitation, options):
     """Return a jitted ``observe(values) -> stacked states`` (sysid_so101 idiom).
+
+    Kept in :mod:`jaxterity.compiled` under :func:`_observer_key`, so a second
+    call for the same robot, parameters, excitation and options reuses the
+    compiled program instead of tracing and compiling it again.
+    """
+    return compiled.get(
+        _observer_key(robot, target_params, excitation, options),
+        lambda: _build_observer(robot, tuple(target_params), excitation, options),
+    )
+
+
+def _observer_jacobian(robot, target_params, excitation, options):
+    """``jax.jit(jax.jacfwd(observe))`` for :func:`_make_observer`'s observer,
+    kept beside it, so every fit, covariance and refit of it shares one."""
+    observe, _nq, _nv = _make_observer(robot, target_params, excitation, options)
+    return compiled.jacobian(
+        _observer_key(robot, target_params, excitation, options), observe
+    )
+
+
+def _build_observer(robot, target_params, excitation, options):
+    """Build the jitted observer :func:`_make_observer` keeps.
 
     Builds the diagram once with the excitation's initial state; overrides the
     ``target_params`` in the context per call; simulates to each sample time and
@@ -428,12 +463,11 @@ def excitation_identifiability(
     options = options or _DEFAULT_OPTIONS
     excitation = excitation or design_coast_excitation(robot)
     target = tuple(target_params)
-    observe, _nq, _nv = _make_observer(robot, target, excitation, options)
     if at_params is None:
         values = jnp.zeros(len(target))
     else:
         values = jnp.asarray([float(at_params[p]) for p in target], dtype=float)
-    jac = np.asarray(jax.jit(jax.jacfwd(observe))(values))
+    jac = np.asarray(_observer_jacobian(robot, target, excitation, options)(values))
     return identifiability_from_jacobian(jac, target, cond_max=cond_max)
 
 
@@ -758,8 +792,8 @@ def active_identify(
     )
     observe, _nq, _nv = _make_observer(robot, target_params, excitation, options)
     # One compiled Jacobian for the whole call — the fit, the covariance, and
-    # every bootstrap refit share it. Rebuilding it would recompile.
-    observe_jac = jax.jit(jax.jacfwd(observe))
+    # every bootstrap refit share it — kept beside the observer for later calls.
+    observe_jac = _observer_jacobian(robot, target_params, excitation, options)
     lower = _lower_bounds(target_params) if bounds else None
     estimate, history, jac0, hit_lower, _hit_upper = _forward_mode_lm(
         observe,

@@ -6,6 +6,15 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **An identification's compiled observer kept for the next fit**:
+  `calibrate.active_identify`, `calibrate.excitation_identifiability`,
+  `objects.identify_payload`, `objects.design_probe` and the `sysid` robot recipes
+  keep their observer and its forward-mode Jacobian in `jaxterity.compiled`, a
+  bounded least-recently-used cache keyed on the robot's content, the fitted
+  parameters, the excitation and the solver's options, so a second fit of the same
+  robot is not traced and compiled again; the numbers are the same.
+  `compiled.cache_info()`, `compiled.cache_clear()` and `compiled.set_maxsize(n)`
+  (`0` keeps none; the bound starts at 16, or at `JAXTERITY_COMPILED_CACHE_SIZE`).
 - **A gravity-loaded joint's holding torque taken from the model**:
   `gravity="model"` on `calibrate.identify_closed_loop`, `replay_commanded_capture`,
   `replay_parity`, `identify_simulation_error`, `cross_trajectory_validation`,

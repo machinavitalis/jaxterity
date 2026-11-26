@@ -24,6 +24,7 @@ import jaxonomy
 import numpy as np
 from jaxonomy import SimulatorOptions
 
+from .. import compiled
 from ..data.schema import JointTelemetry
 from ..errors import JaxterityError, JaxterityWarning
 from ..robot import Robot
@@ -45,8 +46,31 @@ CONTACT_RECIPE = "sysid.contact"
 RECIPE_VERSION = "1.0"
 
 
+def _observer_key(robot: Robot, target_params, q0, qd0, sample_times):
+    """What decides the recipe observer's program: the robot's content, the
+    parameters it takes, the initial state, the sample times and the options."""
+    return (
+        "jaxterity.sysid.recipes.observer",
+        compiled.robot_key(robot),
+        tuple(target_params),
+        tuple(float(v) for v in np.asarray(q0, dtype=np.float64).ravel()),
+        tuple(float(v) for v in np.asarray(qd0, dtype=np.float64).ravel()),
+        tuple(float(t) for t in np.asarray(sample_times, dtype=np.float64).ravel()),
+        compiled.options_key(_OPTIONS),
+    )
+
+
 def _make_observer(robot: Robot, target_params: list[str], q0, qd0, sample_times):
-    """Return a ``observe(theta_vec) -> stacked_states`` JAX-jitted closure."""
+    """Return a ``observe(theta_vec) -> stacked_states`` JAX-jitted closure, kept in
+    :mod:`jaxterity.compiled` under :func:`_observer_key` for the next fit."""
+    return compiled.get(
+        _observer_key(robot, target_params, q0, qd0, sample_times),
+        lambda: _build_observer(robot, list(target_params), q0, qd0, sample_times),
+    )
+
+
+def _build_observer(robot: Robot, target_params: list[str], q0, qd0, sample_times):
+    """Build the jitted observer :func:`_make_observer` keeps."""
     diagram, system = robot.to_diagram(q0=q0, qd0=qd0, return_system=True)
     sid = system.system_id
 
@@ -68,14 +92,24 @@ def _make_observer(robot: Robot, target_params: list[str], q0, qd0, sample_times
     return observe
 
 
-def _fm_lm(telemetry_states, observe, theta0, *, iterations=10, lam=1e-2, max_step=0.5):
+def _fm_lm(
+    telemetry_states,
+    observe,
+    theta0,
+    *,
+    iterations=10,
+    lam=1e-2,
+    max_step=0.5,
+    observe_jac=None,
+):
     """Forward-mode Levenberg-Marquardt — same algorithm as examples/sysid_so101.py.
 
     Damped Gauss-Newton step:
         Δ = -(JᵀJ + λ diag(JᵀJ))⁻¹ Jᵀr
     clipped by ``max_step`` per coordinate.
     """
-    observe_jac = jax.jit(jax.jacfwd(observe))
+    if observe_jac is None:
+        observe_jac = jax.jit(jax.jacfwd(observe))
     est = jnp.asarray(theta0, dtype=float)
     history = []
     for _ in range(iterations):
@@ -127,7 +161,12 @@ def _recipe(
     truth = truth_states.reshape(-1, n_state)[1:].flatten()
     theta0_vec = jnp.zeros(n) if theta0 is None else jnp.asarray(theta0, dtype=float)
     iterations = int(hints.get("iterations", 8))
-    est, history = _fm_lm(truth, observe, theta0_vec, iterations=iterations)
+    observe_jac = compiled.jacobian(
+        _observer_key(robot, target_params, q0, qd0, sample_times[1:]), observe
+    )
+    est, history = _fm_lm(
+        truth, observe, theta0_vec, iterations=iterations, observe_jac=observe_jac
+    )
     fitted = {name: jnp.asarray(float(v)) for name, v in zip(target_params, est)}
     residuals = {"state_cost": float(history[-1]) if history else 0.0}
     stall = _recipe_stall_warnings(recipe_name, target_params, theta0_vec, est)

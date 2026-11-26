@@ -66,6 +66,7 @@ import jax.numpy as jnp
 import numpy as np
 from jaxonomy import SimulatorOptions
 
+from .. import compiled
 from ..calibrate.active import (
     _DEFAULT_OPTIONS,
     Excitation,
@@ -106,7 +107,37 @@ def _param_scales(payload: RigidPayload, fit: tuple[str, ...]) -> np.ndarray:
     return np.asarray(scales, dtype=float)
 
 
+def _state_key(attached, payload, fit, sample_times, options):
+    """What decides the state observer's program: the attached robot's content,
+    the payload's name, the fitted fields, the sample times and the options (the
+    initial state is an input, not part of the program)."""
+    return (
+        "jaxterity.objects.probe.state_observer",
+        compiled.robot_key(attached),
+        payload.name,
+        tuple(fit),
+        tuple(float(t) for t in sample_times),
+        compiled.options_key(options),
+    )
+
+
 def _state_observer(
+    attached: Robot,
+    payload: RigidPayload,
+    fit: tuple[str, ...],
+    sample_times: tuple[float, ...],
+    options: SimulatorOptions,
+):
+    """The state observer, kept in :mod:`jaxterity.compiled` under
+    :func:`_state_key` so a second probe of the same robot, payload, fields,
+    sample times and options reuses its compiled program."""
+    return compiled.get(
+        _state_key(attached, payload, fit, sample_times, options),
+        lambda: _build_state_observer(attached, payload, fit, sample_times, options),
+    )
+
+
+def _build_state_observer(
     attached: Robot,
     payload: RigidPayload,
     fit: tuple[str, ...],
@@ -316,16 +347,17 @@ def probe_information(
     attached = attach_payload(robot, payload)
     names, prior, _ = _fit_layout(payload, fit)
     scales = _param_scales(payload, fit)
-    observe = _state_observer(
-        attached, payload, fit, tuple(excitation.sample_times), options
-    )
+    sample_times = tuple(excitation.sample_times)
+    observe = _state_observer(attached, payload, fit, sample_times, options)
     x0 = jnp.concatenate(
         [
             jnp.asarray(excitation.q0, dtype=float),
             jnp.asarray(excitation.qd0, dtype=float),
         ]
     )
-    jac = jax.jit(jax.jacfwd(observe, argnums=0))(jnp.asarray(prior), x0)
+    jac = compiled.jacobian(
+        _state_key(attached, payload, fit, sample_times, options), observe, argnums=0
+    )(jnp.asarray(prior), x0)
     scaled = np.asarray(jac) * scales[None, :]
     info = scaled.T @ scaled + _prior_precision(names, scales, prior_covariance)
     sign, logdet = np.linalg.slogdet(info)
