@@ -200,3 +200,103 @@ def test_the_kind_takes_what_a_model_loader_hands_it():
     )
     assert (block.name, block.ui_id) == ("arm", "node-7")
     assert float(block.robot.joint_map["shoulder_pan"].friction) == 0.0147
+
+
+# A fit's values as the block's inputs: each joint's damping and friction reach the
+# compiled program as dynamic parameters, so a new fit runs the program compiled before
+# it. The robot file reads no friction, so a friction given afterwards reaches joints
+# built without any.
+_FIT_2 = {
+    "shoulder_pan.damping": 0.40,
+    "shoulder_pan.friction": 0.04,
+    "elbow_flex.friction": 0.03,
+}
+_TAU = jnp.asarray([0.0, 0.1, -0.1, 0.05, 0.0, 0.0])
+
+
+def _diagram(block):
+    builder = jaxonomy.DiagramBuilder()
+    arm = builder.add(block)
+    command = builder.add(lib.Constant(_TAU, name="joint_command"))
+    builder.connect(command.output_ports[0], arm.input_ports[0])
+    return builder.build(), arm
+
+
+def _final_q(diagram, arm, options, params=None):
+    context = diagram.create_context()
+    if params:
+        leaf = context[arm.system_id].with_parameters(
+            {k: jnp.asarray(v) for k, v in params.items()}
+        )
+        context = context.with_subcontext(arm.system_id, leaf)
+    res = jaxonomy.simulate(
+        diagram,
+        context,
+        (0.0, 0.5),
+        options=options,
+        recorded_signals={"q": arm.output_ports[0]},
+    )
+    return np.asarray(res.outputs["q"])[-1]
+
+
+_DOPRI5 = SimulatorOptions(
+    math_backend="jax", ode_solver_method="dopri5", rtol=1e-9, atol=1e-11
+)
+
+
+def test_a_fit_given_as_the_blocks_inputs_moves_it_as_one_built_with_it():
+    """The same final angles, bit for bit, whether a fit's damping and friction are read
+    with the robot (static) or given to a block built without them (dynamic), on
+    joints the file gives no friction.
+    """
+    from jaxterity.robot import from_urdf
+
+    robot = from_urdf(_URDF)
+    assert all(float(j.friction) == 0.0 for j in robot.joints)
+    diagram, arm = _diagram(RobotBlock(robot))
+    for fit in (_FIT, _FIT_2):
+        static = _final_q(*_diagram(RobotBlock(robot.with_parameters(fit))), _DOPRI5)
+        dynamic = _final_q(diagram, arm, _DOPRI5, fit)
+        assert np.array_equal(static, dynamic), (fit, static - dynamic)
+    plain = _final_q(diagram, arm, _DOPRI5)
+    assert np.max(np.abs(dynamic - plain)) > 0.1, "the friction given afterwards acts"
+
+
+def test_a_second_fit_reruns_the_program_compiled_for_the_first():
+    """A new fit's values change no shape and no structure: its run compiles nothing."""
+    from jaxterity.robot import from_urdf
+
+    compiles = []
+    jax.monitoring.register_event_duration_secs_listener(
+        lambda name, _s, **_k: (
+            compiles.append(name)
+            if name == "/jax/core/compile/backend_compile_duration"
+            else None
+        )
+    )
+    diagram, arm = _diagram(RobotBlock(from_urdf(_URDF)))
+    _final_q(diagram, arm, _DOPRI5, _FIT)
+    before = len(compiles)
+    _final_q(diagram, arm, _DOPRI5, _FIT_2)
+    assert len(compiles) == before
+
+
+def test_the_blocks_friction_rows_leave_a_robot_without_friction_as_it_was():
+    """Every moving joint keeps a dry-friction row, its friction read at least at
+    FRICTION_FLOOR; a robot without friction moves as it did with no row: with a
+    fixed RK4 step, to rounding.
+    """
+    from jaxterity.robot import from_urdf
+    from jaxterity.robot.robot import FRICTION_FLOOR, _RobotSystem
+
+    assert FRICTION_FLOOR <= 1e-30
+    robot = from_urdf(_URDF)
+    rk4 = SimulatorOptions(
+        math_backend="jax", ode_solver_method="rk4", max_minor_step_size=1e-3
+    )
+    for r in (robot, robot.with_parameters(_FIT)):
+        before = _final_q(
+            *_diagram(_RobotSystem(r, actuation=True, split_outputs=True)), rk4
+        )
+        after = _final_q(*_diagram(RobotBlock(r)), rk4)
+        np.testing.assert_allclose(after, before, rtol=0, atol=1e-12)

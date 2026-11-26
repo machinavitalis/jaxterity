@@ -6,6 +6,13 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **A robot block's joint friction as an input of its compiled program**:
+  `robot.RobotBlock` keeps a dry-friction row for every moving joint, so each
+  joint's `<joint>.friction`, like its damping, is a dynamic parameter a new fit
+  sets without a rebuild, on a joint its file gives no friction too; a fit given as
+  the block's parameters moves it as one built with the fit does, bit for bit.
+  `robot.robot.FRICTION_FLOOR` (1e-30) is the least friction a joint is simulated
+  with.
 - **An identification's compiled observer kept for the next fit**:
   `calibrate.active_identify`, `calibrate.excitation_identifiability`,
   `objects.identify_payload`, `objects.design_probe` and the `sysid` robot recipes

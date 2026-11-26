@@ -27,12 +27,13 @@ and are refit by structural rebuild via :meth:`Robot.with_parameters`.
 from __future__ import annotations
 
 import enum
-from typing import Callable
+from typing import Any, Callable
 
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import jaxonomy
+import numpy as np
 from jaxonomy.framework import DependencyTicket
 from jaxonomy.framework.leaf_system import LeafSystem
 
@@ -631,6 +632,46 @@ _JOINT_FIELD_TO_MJX = {
 }
 
 
+#: The least dry friction (N·m on a hinge, N on a slide) a robot block's joint
+#: is simulated with: a friction below it, zero included, is read as it.
+FRICTION_FLOOR = 1e-30
+
+
+def _with_friction_rows(mjx_model: Any, robot: Robot, mj_model: Any) -> Any:
+    """``mjx_model`` with a friction row for every moving joint's degree of freedom.
+
+    MJX keeps a dry-friction constraint row only for the degrees of freedom
+    whose ``frictionloss`` is above zero when the model is put on the device
+    (a mask fixed then, part of the compiled program's shape). A joint read
+    without friction has no row, and a friction given later as a dynamic
+    parameter would be ignored. With a row for each moving joint,
+    ``<joint>.friction`` is an input to the compiled program like its damping:
+    a fit's values reach it without a rebuild.
+
+    A row's force is bounded by its friction, so as the friction tends to zero
+    the row's force does too; but at exactly zero MJX keeps the row as a soft
+    constraint that resists the joint's motion. So the block reads each
+    friction at least at :data:`FRICTION_FLOOR`: a row at the floor exerts at
+    most that force, and a robot without friction moves as it would with no
+    row, within the integrator's tolerance.
+    """
+    dofs = []
+    for joint in robot.joints:
+        if joint.joint_type in (JointType.FIXED, JointType.FLOATING):
+            continue
+        jid = int(mj_model.joint(joint.name).id)
+        dofs.append(int(mj_model.jnt_dofadr[jid]))
+    impl = getattr(mjx_model, "_impl", None)
+    current = getattr(impl, "dof_hasfrictionloss", None)
+    if current is None or not dofs:
+        return mjx_model
+    mask = np.array(current, dtype=bool, copy=True)
+    mask[dofs] = True
+    if np.array_equal(mask, current):
+        return mjx_model
+    return mjx_model.tree_replace({"_impl.dof_hasfrictionloss": mask})
+
+
 class _RobotSystem(LeafSystem):
     """Jaxonomy ``LeafSystem`` wrapping MJX forward dynamics for a ``Robot``."""
 
@@ -643,6 +684,7 @@ class _RobotSystem(LeafSystem):
         implicit_vjp: bool = False,
         *,
         split_outputs: bool = False,
+        friction_rows: bool = False,
         name: str | None = None,
         ui_id: str | None = None,
     ):
@@ -653,6 +695,11 @@ class _RobotSystem(LeafSystem):
         mjcf = robot.to_mjcf()
         mj_model = mujoco.MjModel.from_xml_string(mjcf)
         self._mjx_model = mjx.put_model(mj_model)
+        # With ``friction_rows`` every moving joint keeps a dry-friction row and
+        # its friction is read at least at FRICTION_FLOOR (see _with_friction_rows).
+        self._friction_floor = FRICTION_FLOOR if friction_rows else None
+        if friction_rows:
+            self._mjx_model = _with_friction_rows(self._mjx_model, robot, mj_model)
         self._mjx = mjx
         self._nq = int(mj_model.nq)
         self._nv = int(mj_model.nv)
@@ -776,9 +823,10 @@ class _RobotSystem(LeafSystem):
             )
         for pname, field, dof in self._joint_params:
             attr = _JOINT_FIELD_TO_MJX[field]
-            model = model.replace(
-                **{attr: getattr(model, attr).at[dof].set(params[pname])}
-            )
+            value = params[pname]
+            if field == "friction" and self._friction_floor is not None:
+                value = jnp.maximum(value, self._friction_floor)
+            model = model.replace(**{attr: getattr(model, attr).at[dof].set(value)})
 
         tau = (
             jnp.asarray(inputs[0])

@@ -64,7 +64,9 @@ class RobotBlock(_RobotSystem):
     Dynamic parameters ``<link>.mass`` (kg), ``<link>.com`` (m, in the body
     frame), ``<link>.inertia_diag`` (kg·m², principal moments) and, per moving
     joint, ``<joint>.damping``, ``<joint>.friction``, ``<joint>.armature``.
-    Continuous state ``[q, qd]``.
+    Every moving joint keeps a dry-friction row, so a friction given as a
+    parameter acts on a joint its file gives none, and a new fit's values run
+    the program compiled before them. Continuous state ``[q, qd]``.
 
     Examples
     --------
@@ -89,6 +91,7 @@ class RobotBlock(_RobotSystem):
             qd0=qd0,
             actuation=True,
             split_outputs=True,
+            friction_rows=True,
             name=name,
             ui_id=ui_id,
         )

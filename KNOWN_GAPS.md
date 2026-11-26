@@ -551,8 +551,15 @@ Each entry has the same shape:
   - **parameters**: per link `<link>.mass`, `<link>.com` and
     `<link>.inertia_diag` (the principal moments), per moving joint
     `<joint>.damping`, `<joint>.friction` and `<joint>.armature`, SI, each a
-    Jaxonomy dynamic parameter that gradients reach through `simulate`. The full
-    inertia tensor and its frame are structure, changed through
+    Jaxonomy dynamic parameter that gradients reach through `simulate`, so a new
+    fit's values run the program compiled before them. Every moving joint keeps a
+    dry-friction row (MJX otherwise keeps one only where the file gives a
+    friction), its friction read at least at `FRICTION_FLOOR` (1e-30: MJX holds a
+    row whose friction is exactly zero against the joint's motion): a fit given as
+    the block's parameters moves it as one built with the fit, bit for bit, and a
+    robot without friction moves as it did with no row, to rounding with a fixed
+    step and within an adaptive step's tolerance (its step sequence may differ).
+    The full inertia tensor and its frame are structure, changed through
     `Robot.with_parameters` before the block is built.
   - **state**: continuous `[q, qd]`, from `q0` and `qd0` (MuJoCo's reference
     pose and zero velocity when not given).
