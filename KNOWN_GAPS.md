@@ -557,14 +557,12 @@ Each entry has the same shape:
     friction), its friction read at least at `FRICTION_FLOOR` (1e-30: MJX holds a
     row whose friction is exactly zero against the joint's motion): a fit given as
     the block's parameters moves it as one built with the fit, bit for bit, and a
-    robot without friction moves as it did with no row: to rounding with a fixed
-    step, and within an explicit adaptive step's tolerance (Dopri5 at rtol 1e-10:
-    1.9e-8 rad apart over 1 s of the SO-101 falling from its reference pose). An
-    implicit step's answer can move by more: on the same fall BDF's final angles,
-    already 1.4e-3 rad from Dopri5's without the rows at rtol 1e-10, are 1.7e-2 rad
-    from them with the rows (4.5e-6 and 8.3e-6 rad at rtol 1e-6). Why the rows move
-    BDF's answer is not established; run a robot block to a tight tolerance with
-    Dopri5.
+    robot without friction moves as it did with no row: along 1 s of the SO-101
+    falling from its reference pose its right-hand side and Jacobian differ only
+    by rounding (2.3e-13), and Dopri5 and BDF at rtol 1e-10 each end within 2e-8
+    rad of Dopri5 without the rows (`test/robot/test_robot_block_bdf.py`). Read a
+    run's end from a recording that keeps every sample: one whose buffer fills
+    keeps every k-th, and its last may come up to k steps before the end.
     The full inertia tensor and its frame are structure, changed through
     `Robot.with_parameters` before the block is built.
   - **state**: continuous `[q, qd]`, from `q0` and `qd0` (MuJoCo's reference
