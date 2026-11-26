@@ -47,6 +47,19 @@ def excitation(robot):
     return design_coast_excitation(robot, speed=0.1)
 
 
+@pytest.fixture(scope="module")
+def clean_fit(robot, excitation):
+    """The clean loopback fit: planted damping, no noise, the default bounds.
+
+    One deterministic call, made once for the module: each test below that
+    needs it checks its own claim about the same result, as it would on a call
+    of its own (the seeded loopback gives bit-identical fits across runs, which
+    ``test_seeded_fake_gives_bit_identical_fits`` checks with a second run).
+    """
+    link = LoopbackLink(robot, {p: _TRUE for p in _TARGETS})
+    return active_identify(robot, link, _TARGETS, excitation=excitation)
+
+
 # --- excitation design + limit-bounding ------------------------------------
 
 
@@ -78,23 +91,20 @@ def test_active_identify_rejects_before_touching_the_link(robot):
 # --- loopback recovery -----------------------------------------------------
 
 
-def test_loopback_recovers_planted_damping(robot, excitation):
+def test_loopback_recovers_planted_damping(clean_fit):
     """One end-to-end call recovers the planted damping within tolerance."""
-    link = LoopbackLink(robot, {p: _TRUE for p in _TARGETS})
-    result = active_identify(robot, link, _TARGETS, excitation=excitation)
+    result = clean_fit
     assert result.recipe_name == "active.sysid"
     for p in _TARGETS:
         assert float(result.fitted[p]) == pytest.approx(_TRUE, abs=1e-3)
 
 
-def test_seeded_fake_gives_bit_identical_fits(robot, excitation):
-    """A seeded loopback → bit-identical fitted parameters across runs."""
-    a = active_identify(
-        robot,
-        LoopbackLink(robot, {p: _TRUE for p in _TARGETS}),
-        _TARGETS,
-        excitation=excitation,
-    )
+def test_seeded_fake_gives_bit_identical_fits(robot, excitation, clean_fit):
+    """A seeded loopback → bit-identical fitted parameters across runs.
+
+    The first run is the module's clean fit; the second is a run of its own.
+    """
+    a = clean_fit
     b = active_identify(
         robot,
         LoopbackLink(robot, {p: _TRUE for p in _TARGETS}),
@@ -105,15 +115,9 @@ def test_seeded_fake_gives_bit_identical_fits(robot, excitation):
         assert float(a.fitted[p]) == float(b.fitted[p])
 
 
-def test_result_applies_to_robot_with_provenance(robot, excitation):
+def test_result_applies_to_robot_with_provenance(robot, clean_fit):
     """The fit packages as a SysidResult that calibrates the robot + records it."""
-    result = active_identify(
-        robot,
-        LoopbackLink(robot, {p: _TRUE for p in _TARGETS}),
-        _TARGETS,
-        excitation=excitation,
-    )
-    calibrated = result.apply_to(robot)
+    calibrated = clean_fit.apply_to(robot)
     assert calibrated.attestation_handle != robot.attestation_handle
     assert any(r[0] == "active.sysid" for r in calibrated.provenance)
 
@@ -154,10 +158,9 @@ def test_degenerate_excitation_is_flagged_before_any_fit(robot, excitation):
 _UNPHYSICAL = {"shoulder_lift.damping": _TRUE, "elbow_flex.damping": -0.05}
 
 
-def test_clean_fit_with_bounds_still_recovers_exactly(robot, excitation):
+def test_clean_fit_with_bounds_still_recovers_exactly(clean_fit):
     """The non-negativity projection does not perturb a well-posed clean fit."""
-    link = LoopbackLink(robot, {p: _TRUE for p in _TARGETS})
-    result = active_identify(robot, link, _TARGETS, excitation=excitation)
+    result = clean_fit
     for p in _TARGETS:
         assert float(result.fitted[p]) == pytest.approx(_TRUE, abs=1e-3)
     assert result.warnings == ()
@@ -211,7 +214,7 @@ def test_excitation_dof_mismatch_raises(robot):
 # --- ReplayLink (split capture/fit: device captures, workstation fits) ------
 
 
-def test_replay_link_fits_identically_to_its_source(robot, excitation):
+def test_replay_link_fits_identically_to_its_source(robot, excitation, clean_fit):
     """Capturing telemetry then replaying it gives the *same* fit as live.
 
     This is the split-architecture contract: a device streams the excitation and
@@ -222,7 +225,7 @@ def test_replay_link_fits_identically_to_its_source(robot, excitation):
     live = LoopbackLink(robot, {p: _TRUE for p in _TARGETS})
     captured = live.run_excitation(excitation)
 
-    fit_live = active_identify(robot, live, _TARGETS, excitation=excitation)
+    fit_live = clean_fit  # the same live link's fit, the module's
     fit_replay = active_identify(
         robot, ReplayLink(captured), _TARGETS, excitation=excitation
     )
