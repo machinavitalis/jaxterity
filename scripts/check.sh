@@ -13,6 +13,18 @@ set -euo pipefail
 # Run from the jaxterity project root regardless of caller's CWD.
 cd "$(dirname "$0")/.."
 
+# JAX's persistent compilation cache, as CI's test job sets it: in the environment
+# JAX starts with, never through jax.config. A program the suite compiles again
+# (the same lowered module under the same options, on this backend and these
+# versions) is read back instead of compiled. Unlike CI's, it is fresh for every
+# run and removed after, so a run's time never includes an earlier run's cache.
+# JAXTERITY_TEST_JIT_CACHE=off runs without it.
+if [ "${JAXTERITY_TEST_JIT_CACHE:-on}" != "off" ]; then
+  JAX_COMPILATION_CACHE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jaxterity-check-jit.XXXXXX")"
+  export JAX_COMPILATION_CACHE_DIR
+  trap 'rm -rf "$JAX_COMPILATION_CACHE_DIR"' EXIT
+fi
+
 run() {
   echo ""
   echo "== $1 =="
