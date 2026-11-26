@@ -66,7 +66,12 @@ class RobotBlock(_RobotSystem):
     joint, ``<joint>.damping``, ``<joint>.friction``, ``<joint>.armature``.
     Every moving joint keeps a dry-friction row, so a friction given as a
     parameter acts on a joint its file gives none, and a new fit's values run
-    the program compiled before them. Continuous state ``[q, qd]``.
+    the program compiled before them. The constants MuJoCo derives from the
+    masses, inertias and armatures (each joint's and body's inverse weight at
+    the reference pose, which set how soft a limit, friction or contact row
+    is) are computed in the program from the dynamic values, so a mass, COM,
+    inertia or armature given as a parameter moves the block as the robot built
+    with it does. Continuous state ``[q, qd]``.
 
     Examples
     --------
@@ -92,6 +97,7 @@ class RobotBlock(_RobotSystem):
             actuation=True,
             split_outputs=True,
             friction_rows=True,
+            derived_constants=True,
             name=name,
             ui_id=ui_id,
         )

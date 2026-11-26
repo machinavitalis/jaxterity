@@ -300,3 +300,124 @@ def test_the_blocks_friction_rows_leave_a_robot_without_friction_as_it_was():
         )
         after = _final_q(*_diagram(RobotBlock(r)), rk4)
         np.testing.assert_allclose(after, before, rtol=0, atol=1e-12)
+
+
+# A mass, COM, inertia or armature given to the block as a dynamic parameter, against
+# the robot built with the same value. MuJoCo derives constants from them at its
+# reference pose (each joint's and body's inverse weight, which set how soft a limit,
+# friction or contact row is); the block computes them in its program from the
+# dynamic values, as mj_setConst does.
+_ALL_SAMPLES = SimulatorOptions(
+    math_backend="jax",
+    ode_solver_method="dopri5",
+    rtol=1e-9,
+    atol=1e-11,
+    buffer_length=16384,
+)
+
+
+def _inertial_cases(robot):
+    """Each name with a value, and the robot built with that value."""
+    import mujoco
+
+    mj = mujoco.MjModel.from_xml_string(robot.to_mjcf())
+    wrist = mujoco.mj_name2id(mj, mujoco.mjtObj.mjOBJ_BODY, "wrist_link")
+    moments = np.asarray(mj.body_inertia[wrist]) * 1.5
+    frame = np.zeros(9)
+    mujoco.mju_quat2Mat(frame, mj.body_iquat[wrist])
+    frame = frame.reshape(3, 3)
+    com = np.asarray(robot.link_map["lower_arm_link"].com) + np.array([0.01, 0, 0])
+    return {
+        "upper_arm_link.mass": (0.103 * 1.3, {"upper_arm_link.mass": 0.103 * 1.3}),
+        "lower_arm_link.com": (com, {"lower_arm_link.com": com}),
+        "wrist_link.inertia_diag": (
+            moments,
+            {"wrist_link.inertia": frame @ np.diag(moments) @ frame.T},
+        ),
+        "elbow_flex.armature": (0.01, {"elbow_flex.armature": 0.01}),
+    }
+
+
+def test_the_blocks_derived_constants_are_mujocos_for_the_robot_built_with_them():
+    """The inverse weights the block computes in its program from a dynamic mass, COM,
+    inertia or armature are those MuJoCo compiles for the robot built with the value."""
+    from jaxterity.robot import from_urdf
+    from jaxterity.robot.robot import _with_derived_constants
+
+    robot = from_urdf(_URDF)
+    block = RobotBlock(robot)
+    fields = {"mass": "body_mass", "com": "body_ipos", "inertia_diag": "body_inertia"}
+    for name, (value, built) in _inertial_cases(robot).items():
+        link_or_joint, field = name.split(".")
+        model = block._mjx_model
+        if field == "armature":
+            dof = next(d for p, f, d in block._joint_params if p == name)
+            model = model.replace(dof_armature=model.dof_armature.at[dof].set(value))
+        else:
+            bid = next(
+                b for p, b in getattr(block, f"_{_PARAM_LISTS[field]}") if p == name
+            )
+            arr = getattr(model, fields[field])
+            model = model.replace(
+                **{fields[field]: arr.at[bid].set(jnp.asarray(value))}
+            )
+        computed = _with_derived_constants(block._mjx, model, block._derived)
+        expected = RobotBlock(robot.with_parameters(built))._mjx_model.dof_invweight0
+        np.testing.assert_allclose(
+            computed.dof_invweight0, expected, rtol=1e-12, err_msg=name
+        )
+
+
+_PARAM_LISTS = {
+    "mass": "mass_params",
+    "com": "com_params",
+    "inertia_diag": "inertia_params",
+}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "upper_arm_link.mass",
+        "lower_arm_link.com",
+        "wrist_link.inertia_diag",
+        "elbow_flex.armature",
+    ],
+)
+def test_a_mass_com_inertia_or_armature_as_an_input_moves_it_as_one_built_with_it(
+    name,
+):
+    """The same final angles, given as the block's dynamic parameter or built into
+    the robot: bit for bit, but for an inertia, whose principal frame MuJoCo finds
+    again from the built tensor (to 1e-14), so within the integrator's tolerance."""
+    from jaxterity.robot import from_urdf
+
+    robot = from_urdf(_URDF)
+    value, built = _inertial_cases(robot)[name]
+    static = _final_q(*_diagram(RobotBlock(robot.with_parameters(built))), _ALL_SAMPLES)
+    diagram, arm = _diagram(RobotBlock(robot))
+    dynamic = _final_q(diagram, arm, _ALL_SAMPLES, {name: value})
+    if name.endswith(".inertia_diag"):
+        np.testing.assert_allclose(dynamic, static, rtol=0, atol=1e-6)
+    else:
+        assert np.array_equal(dynamic, static)
+
+
+def test_a_second_mass_reruns_the_program_compiled_for_the_first():
+    """A mass given as the block's input is an input of its compiled program: a second
+    value compiles nothing."""
+    from jaxterity.robot import from_urdf
+
+    compiles = []
+    jax.monitoring.register_event_duration_secs_listener(
+        lambda name, _s, **_k: (
+            compiles.append(name)
+            if name == "/jax/core/compile/backend_compile_duration"
+            else None
+        )
+    )
+    diagram, arm = _diagram(RobotBlock(from_urdf(_URDF)))
+    _final_q(diagram, arm, _DOPRI5, {"upper_arm_link.mass": 0.12})
+    before = len(compiles)
+    _final_q(diagram, arm, _DOPRI5, {"upper_arm_link.mass": 0.14})
+    assert len(compiles) == before

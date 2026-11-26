@@ -6,6 +6,14 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **A robot block's mass, COM, inertia and armature as inputs of its compiled
+  program**: `robot.RobotBlock` computes, in its program and from the dynamic
+  values, the constants MuJoCo's `mj_setConst` derives from them at the
+  reference pose (each joint's and body's inverse weight, which set how soft a
+  limit, friction or contact row is), so a `<link>.mass`, `<link>.com`,
+  `<link>.inertia_diag` or `<joint>.armature` given as the block's parameter
+  moves it as the robot built with the value does, and a new value compiles
+  nothing.
 - **A robot block's joint friction as an input of its compiled program**:
   `robot.RobotBlock` keeps a dry-friction row for every moving joint, so each
   joint's `<joint>.friction`, like its damping, is a dynamic parameter a new fit

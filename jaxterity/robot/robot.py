@@ -637,6 +637,69 @@ _JOINT_FIELD_TO_MJX = {
 FRICTION_FLOOR = 1e-30
 
 
+def _derived_structure(mj_model: Any) -> dict[str, Any]:
+    """What :func:`_with_derived_constants` needs of a model's structure, read once.
+
+    Each free joint's and ball joint's degrees of freedom (``mj_setConst``
+    averages them), and, when anything in the dynamics reads it (a geom that
+    can collide, an equality constraint), the bodies whose ``body_invweight0``
+    is set (a body welded to the world keeps zero).
+    """
+    groups = []
+    for j in range(int(mj_model.njnt)):
+        adr = int(mj_model.jnt_dofadr[j])
+        kind = int(mj_model.jnt_type[j])
+        if kind == 0:  # free: the translations' mean, the rotations' mean
+            groups += [(adr, 3), (adr + 3, 3)]
+        elif kind == 1:  # ball: its three rotations' mean
+            groups.append((adr, 3))
+    reads_bodies = int(mj_model.ngeom) > 0 or int(mj_model.neq) > 0
+    bodies = (
+        [b for b in range(1, int(mj_model.nbody)) if int(mj_model.body_weldid[b]) != 0]
+        if reads_bodies
+        else []
+    )
+    return {"groups": groups, "bodies": bodies}
+
+
+def _with_derived_constants(mjx: Any, model: Any, structure: dict[str, Any]) -> Any:
+    """``model`` with the constants MuJoCo's ``mj_setConst`` derives from its masses,
+    inertias and armatures computed again from them, in the traced program.
+
+    MuJoCo computes them once, at the reference pose ``qpos0``, when a model is
+    compiled; MJX copies them when it puts the model on the device. A mass,
+    COM, inertia or armature set later as a dynamic parameter reaches the
+    dynamics but not them. Of them the forward dynamics read
+    ``dof_invweight0`` (the softness of a joint's limit and dry-friction rows)
+    and ``body_invweight0`` (a contact's, an equality constraint's): each is
+    computed here as ``mj_setConst`` does, from the mass matrix ``M`` at
+    ``qpos0``: a degree of freedom's ``(M^-1)_ii`` (a free or ball joint's
+    averaged over its translations and over its rotations), a body's mean of
+    the diagonal of ``J M^-1 J^T`` for the translational and rotational
+    Jacobians of its centre of mass. ``meaninertia``, ``dof_M0`` and
+    ``body_subtreemass`` are not read by the forward dynamics and are left.
+    """
+    data = mjx.make_data(model)  # at qpos0
+    data = mjx.kinematics(model, data)
+    data = mjx.com_pos(model, data)
+    data = mjx.crb(model, data)
+    data = mjx.factor_m(model, data)
+    minv = jnp.linalg.inv(mjx.full_m(model, data))
+    dof = jnp.diag(minv)
+    for adr, n in structure["groups"]:
+        dof = dof.at[adr : adr + n].set(jnp.mean(dof[adr : adr + n]))
+    model = model.replace(dof_invweight0=dof)
+    if structure["bodies"]:
+        weights = model.body_invweight0
+        for b in structure["bodies"]:
+            jacp, jacr = mjx.jac(model, data, data.xipos[b], b)
+            translation = jnp.trace(jacp.T @ minv @ jacp) / 3.0
+            rotation = jnp.trace(jacr.T @ minv @ jacr) / 3.0
+            weights = weights.at[b].set(jnp.stack([translation, rotation]))
+        model = model.replace(body_invweight0=weights)
+    return model
+
+
 def _with_friction_rows(mjx_model: Any, robot: Robot, mj_model: Any) -> Any:
     """``mjx_model`` with a friction row for every moving joint's degree of freedom.
 
@@ -685,6 +748,7 @@ class _RobotSystem(LeafSystem):
         *,
         split_outputs: bool = False,
         friction_rows: bool = False,
+        derived_constants: bool = False,
         name: str | None = None,
         ui_id: str | None = None,
     ):
@@ -700,6 +764,10 @@ class _RobotSystem(LeafSystem):
         self._friction_floor = FRICTION_FLOOR if friction_rows else None
         if friction_rows:
             self._mjx_model = _with_friction_rows(self._mjx_model, robot, mj_model)
+        # With ``derived_constants`` the constants MuJoCo derives from the masses,
+        # inertias and armatures are computed in the program from the dynamic
+        # values (see _with_derived_constants).
+        self._derived = _derived_structure(mj_model) if derived_constants else None
         self._mjx = mjx
         self._nq = int(mj_model.nq)
         self._nv = int(mj_model.nv)
@@ -833,6 +901,8 @@ class _RobotSystem(LeafSystem):
             if (self._actuation and inputs)
             else jnp.zeros(self._nv)
         )
+        if self._derived is not None:
+            model = _with_derived_constants(mjx, model, self._derived)
         if self._qacc_fn is not None:
             qacc = self._qacc_fn(model, q, qd, tau)
         else:

@@ -563,6 +563,16 @@ Each entry has the same shape:
     rad of Dopri5 without the rows (`test/robot/test_robot_block_bdf.py`). Read a
     run's end from a recording that keeps every sample: one whose buffer fills
     keeps every k-th, and its last may come up to k steps before the end.
+    A mass, COM, inertia or armature reaches what MuJoCo derives from it: the
+    block computes each joint's and body's inverse weight at the reference pose
+    (`dof_invweight0`, `body_invweight0`, as `mj_setConst` does) in its program
+    from the dynamic values, so a value given as the parameter moves it as the
+    robot built with the value does: on the SO-101's 1 s fall at rtol 1e-10 a
+    mass, a COM and an armature bit for bit, an inertia to 2.4e-8 rad (its
+    principal frame, found again from the built tensor, differs at 7e-15), where
+    without them the same values ended 8.9e-4 to 1.8e-2 rad apart. Constants
+    the forward dynamics do not read (`stat.meaninertia`, `dof_M0`,
+    `body_subtreemass`) stay the built robot's.
     The full inertia tensor and its frame are structure, changed through
     `Robot.with_parameters` before the block is built.
   - **state**: continuous `[q, qd]`, from `q0` and `qd0` (MuJoCo's reference
