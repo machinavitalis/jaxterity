@@ -67,8 +67,8 @@ import numpy as np
 
 from ..errors import CalibrationError
 from ..robot import Robot
-from ..sysid import SysidResult
-from .active import dof_joint_names
+from ..sysid.result import SysidResult
+from ._dofs import dof_joint_names
 
 if TYPE_CHECKING:
     from ..checkup.report import CheckupReport

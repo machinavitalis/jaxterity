@@ -49,7 +49,6 @@ from __future__ import annotations
 from typing import Any, Callable
 
 import jax.numpy as jnp
-from jaxonomy.optimization import implicit_solver
 
 from ..errors import JaxterityError
 
@@ -194,6 +193,8 @@ def implicit_qacc(mjx: Any, template_model: Any) -> Callable[..., jnp.ndarray]:
     def residual(qacc, theta):
         model, q, qd, tau = theta
         return constraint_residual(mjx, qacc, model, q, qd, tau)
+
+    from jaxonomy.optimization import implicit_solver
 
     wrapped = implicit_solver(solver, residual)
 

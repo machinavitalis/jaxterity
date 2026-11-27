@@ -27,12 +27,13 @@ from __future__ import annotations
 import importlib.resources
 import json
 import os
+from collections.abc import Callable
+from typing import Any
 
 import jax.numpy as jnp
 
 from ..errors import ZooError
 from ..robot import Robot
-from ..sysid.result import SysidResult
 from . import cartpole, crazyflie, so100, unitree_g1
 
 #: Registered zoo robots by name. New robots register here as their assets land.
@@ -120,6 +121,8 @@ def calibrated(name: str) -> Robot:
 
 def _robot_from_payload(name: str, payload: dict) -> Robot:
     """The robot a ``calibrated.json`` payload describes, on ``load(name)``."""
+    from ..sysid.result import SysidResult
+
     robot = load(name)
     fitted_jax = {k: jnp.asarray(float(v)) for k, v in payload["fitted"].items()}
     res = SysidResult(
@@ -256,7 +259,7 @@ def recalibrate(
     if recipe == "closed_loop":
         result = _closed_loop_result(robot, telemetry)
     else:
-        recipes = {
+        recipes: dict[str, Callable[..., Any]] = {
             "inertial": sysid.inertial,
             "full_body": sysid.full_body,
             "contact": sysid.contact,

@@ -8,7 +8,6 @@ its model-format kinds (``KINDS``).
 """
 
 from ..parameter import ParameterSpec
-from .block import KINDS, ROBOT_KIND, RobotBlock, robot_from_upload, robot_kind
 from .frame import (
     Frame,
     FramedQuantity,
@@ -58,3 +57,19 @@ __all__ = [
     "robot_kind",
     "robot_from_upload",
 ]
+
+
+#: Names :mod:`.block` defines, loaded on first use: ``RobotBlock`` is an engine
+#: ``LeafSystem``, so importing the package (to load, read or plan a robot) does
+#: not import the engine until a robot block is asked for.
+_BLOCK_NAMES = frozenset(
+    {"KINDS", "ROBOT_KIND", "RobotBlock", "robot_from_upload", "robot_kind"}
+)
+
+
+def __getattr__(name):
+    if name in _BLOCK_NAMES:
+        from . import block
+
+        return getattr(block, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

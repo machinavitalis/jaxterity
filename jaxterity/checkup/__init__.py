@@ -14,76 +14,163 @@ so parameter drift across checkups is a first-class series, and
 self-contained HTML report. The CLI surface is ``jaxterity checkup``.
 """
 
-from .backlash import (
-    BACKLASH_CAPTURE_SCHEMA,
-    LostMotion,
-    ReversalFit,
-    backlash_summary,
-    fit_reversal,
-    load_backlash_capture,
-    reversal_lost_motion,
-)
-from .html import render_report_html
-from .plan import (
-    PLAN_SCHEMA,
-    PLAN_SCHEMA_V1,
-    REFERENCE_TORQUE_NOISE_NM,
-    CapturePlan,
-    PlanEntry,
-    build_capture_plan,
-    plan_information,
-    predicted_half_width,
-    validate_capture_motion,
-)
-from .probe import (
-    SegmentScore,
-    StabilityOfFit,
-    commanded_velocity,
-    fit_stability,
-    segment_identifiability,
-)
-from .protocol import (
-    POSE_TOLERANCE_TICKS,
-    PROTOCOL_SCHEMA,
-    BatteryProtocol,
-    CaptureProtocol,
-    JointProtocol,
-    capture_protocol,
-)
-from .report import (
-    CARRIED_FORWARD_RECIPE,
-    SCHEMA,
-    BatteryCheckup,
-    CheckupReport,
-    Gate,
-    JointCheckup,
-    carried_forward,
-    run_checkup,
-)
-from .stability import (
-    LEKIWI_BASE,
-    BaseProfile,
-    StabilityConstraint,
-    StabilityReport,
-    zmp_margins,
-)
-from .store import CheckupStore, DriftAlert
-from .uncertainty import (
-    BIAS_DOMINANT_FRACTION,
-    CONFIDENCE_RELATIVE_LIMIT,
-    TotalUncertainty,
-    length_ladder,
-    total_uncertainty,
-    uncertainty_gates,
-    uncertainty_summary,
-)
-from .wheels import (
-    WHEEL_CAPTURE_SCHEMA,
-    WheelHealth,
-    load_wheel_capture,
-    wheel_gates,
-    wheel_health,
-    wheel_summary,
+from typing import TYPE_CHECKING
+
+from .._lazy import attach
+
+if TYPE_CHECKING:
+    from .backlash import (
+        BACKLASH_CAPTURE_SCHEMA,
+        LostMotion,
+        ReversalFit,
+        backlash_summary,
+        fit_reversal,
+        load_backlash_capture,
+        reversal_lost_motion,
+    )
+    from .html import render_report_html
+    from .plan import (
+        PLAN_SCHEMA,
+        PLAN_SCHEMA_V1,
+        REFERENCE_TORQUE_NOISE_NM,
+        CapturePlan,
+        PlanEntry,
+        build_capture_plan,
+        plan_information,
+        predicted_half_width,
+        validate_capture_motion,
+    )
+    from .probe import (
+        SegmentScore,
+        StabilityOfFit,
+        commanded_velocity,
+        fit_stability,
+        segment_identifiability,
+    )
+    from .protocol import (
+        POSE_TOLERANCE_TICKS,
+        PROTOCOL_SCHEMA,
+        BatteryProtocol,
+        CaptureProtocol,
+        JointProtocol,
+        capture_protocol,
+    )
+    from .report import (
+        CARRIED_FORWARD_RECIPE,
+        SCHEMA,
+        BatteryCheckup,
+        CheckupReport,
+        Gate,
+        JointCheckup,
+        carried_forward,
+        run_checkup,
+    )
+    from .stability import (
+        LEKIWI_BASE,
+        BaseProfile,
+        StabilityConstraint,
+        StabilityReport,
+        zmp_margins,
+    )
+    from .store import CheckupStore, DriftAlert
+    from .uncertainty import (
+        BIAS_DOMINANT_FRACTION,
+        CONFIDENCE_RELATIVE_LIMIT,
+        TotalUncertainty,
+        length_ladder,
+        total_uncertainty,
+        uncertainty_gates,
+        uncertainty_summary,
+    )
+    from .wheels import (
+        WHEEL_CAPTURE_SCHEMA,
+        WheelHealth,
+        load_wheel_capture,
+        wheel_gates,
+        wheel_health,
+        wheel_summary,
+    )
+
+# Each name loads its submodule on first use (jaxterity._lazy): importing the package
+# imports none of them.
+__getattr__, __dir__ = attach(
+    __name__,
+    {
+        ".backlash": (
+            "BACKLASH_CAPTURE_SCHEMA",
+            "LostMotion",
+            "ReversalFit",
+            "backlash_summary",
+            "fit_reversal",
+            "load_backlash_capture",
+            "reversal_lost_motion",
+        ),
+        ".html": ("render_report_html",),
+        ".plan": (
+            "PLAN_SCHEMA",
+            "PLAN_SCHEMA_V1",
+            "REFERENCE_TORQUE_NOISE_NM",
+            "CapturePlan",
+            "PlanEntry",
+            "build_capture_plan",
+            "plan_information",
+            "predicted_half_width",
+            "validate_capture_motion",
+        ),
+        ".probe": (
+            "SegmentScore",
+            "StabilityOfFit",
+            "commanded_velocity",
+            "fit_stability",
+            "segment_identifiability",
+        ),
+        ".protocol": (
+            "POSE_TOLERANCE_TICKS",
+            "PROTOCOL_SCHEMA",
+            "BatteryProtocol",
+            "CaptureProtocol",
+            "JointProtocol",
+            "capture_protocol",
+        ),
+        ".report": (
+            "CARRIED_FORWARD_RECIPE",
+            "SCHEMA",
+            "BatteryCheckup",
+            "CheckupReport",
+            "Gate",
+            "JointCheckup",
+            "carried_forward",
+            "run_checkup",
+        ),
+        ".stability": (
+            "LEKIWI_BASE",
+            "BaseProfile",
+            "StabilityConstraint",
+            "StabilityReport",
+            "zmp_margins",
+        ),
+        ".store": (
+            "CheckupStore",
+            "DriftAlert",
+        ),
+        ".uncertainty": (
+            "BIAS_DOMINANT_FRACTION",
+            "CONFIDENCE_RELATIVE_LIMIT",
+            "TotalUncertainty",
+            "length_ladder",
+            "total_uncertainty",
+            "uncertainty_gates",
+            "uncertainty_summary",
+        ),
+        ".wheels": (
+            "WHEEL_CAPTURE_SCHEMA",
+            "WheelHealth",
+            "load_wheel_capture",
+            "wheel_gates",
+            "wheel_health",
+            "wheel_summary",
+        ),
+    },
 )
 
 __all__ = [

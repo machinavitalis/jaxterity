@@ -50,7 +50,6 @@ from .._sampled import states_at
 from ..data.schema import JointTelemetry
 from ..errors import CalibrationError
 from ..robot import Robot
-from ..robot.structure import JointType
 from ..sysid import SysidResult
 from ..sysid.recipes import (
     _DEFAULT_COND_MAX,
@@ -62,6 +61,7 @@ from ..sysid.uncertainty import (
     laplace_covariance,
     per_parameter_variance,
 )
+from ._dofs import dof_joint_names
 
 #: Forward-mode requires the reverse-mode adjoint off (so JAX traces the real ops,
 #: including MJX's constraint solver); fixed-step RK4 keeps the run deterministic.
@@ -101,32 +101,6 @@ def _lower_bounds(target_params: tuple[str, ...]) -> np.ndarray:
         ],
         dtype=float,
     )
-
-
-def dof_joint_names(robot: Robot) -> tuple[str, ...]:
-    """Movable-joint names in MJX DOF order (the order of simulation state).
-
-    Args
-    ----
-    robot : Robot
-        The robot whose lowered model defines the DOF order.
-
-    Returns
-    -------
-    tuple[str, ...]
-        Non-fixed, non-floating joint names ordered by their MJX DOF address —
-        the column order of the ``q`` / ``qd`` telemetry channels.
-    """
-    import mujoco
-
-    mj = mujoco.MjModel.from_xml_string(robot.to_mjcf())
-    pairs: list[tuple[int, str]] = []
-    for joint in robot.joints:
-        if joint.joint_type in (JointType.FIXED, JointType.FLOATING):
-            continue
-        jid = int(mj.joint(joint.name).id)
-        pairs.append((int(mj.jnt_dofadr[jid]), joint.name))
-    return tuple(name for _, name in sorted(pairs))
 
 
 @dataclasses.dataclass(frozen=True)

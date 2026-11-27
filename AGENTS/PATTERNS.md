@@ -71,6 +71,20 @@ in Jaxterity. Jaxterity is JAX-only by policy (see DECISIONS.md ADR-007);
 if a function genuinely needs to run on NumPy for debugging, it lives in
 `jaxterity.testing` and is explicit about the backend choice.
 
+**A package's names load on first use.** `robot`, `checkup`, `calibrate` and
+`sysid` list their public names in `TYPE_CHECKING` imports (for type checkers)
+and in the map they hand `jaxterity._lazy.attach` (PEP 562, as SPEC 1 sets out):
+a submodule is imported when one of its names is first read, so loading a robot,
+reading a capture or planning one does not import the engine. A name added to a
+package goes in both, and in `__all__`; `test/test_lazy_imports.py` reads every
+`__all__` name from a fresh interpreter, and checks that importing
+`checkup.plan` and planning the SO-101's captures import no `jaxonomy` module:
+a module on that path (`checkup.plan`, `checkup.stability`,
+`calibrate.closed_loop`, `calibrate._dofs`) imports what simulates only inside
+the function that simulates.
+The engine's float64 default is kept by `jaxterity/__init__.py`, so a robot
+loaded before the engine gets float64 arrays.
+
 ### 1.4 Type hints
 
 Type hints are mandatory on every public function, method, and module-

@@ -28,8 +28,9 @@ from typing import Any, Callable, Mapping
 import numpy as np
 
 from ..errors import JaxterityError
+from ._system import _RobotSystem
 from .mjcf import from_mjcf_bytes
-from .robot import Robot, _RobotSystem
+from .robot import Robot
 from .upload import UploadLimits
 from .urdf import from_urdf_bytes
 

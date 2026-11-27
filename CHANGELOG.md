@@ -6,6 +6,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **Loading, reading or planning a robot does not import the engine**: the names
+  of `jaxterity.robot`, `checkup`, `calibrate` and `sysid` load on first use, each
+  where it was, so `zoo.load` and `checkup.build_capture_plan` run without
+  importing `jaxonomy`: a capture plan's process imports in 0.5 s with 1 compile,
+  not 2.9 s with 30, and gives the same plan.
 - **A robot system's forward pass compiles as one program**: a diagram holding a
   robot (`Robot.build_system`, `robot.RobotBlock`, a twin's `to_diagram`) makes
   its context with one compile of MJX's forward pass instead of one per

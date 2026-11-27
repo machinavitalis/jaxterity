@@ -37,7 +37,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from ..calibrate.active import dof_joint_names
+from ..calibrate._dofs import dof_joint_names
 from ..calibrate.closed_loop import (
     _DEFAULT_EPS,
     _DEFAULT_FC,

@@ -15,6 +15,19 @@ package stays cheap; pull in what you need (e.g. ``from jaxterity.robot import
 Robot``).
 """
 
+import os as _os
+import sys as _sys
+
+# The engine's float64 default, applied as the engine applies it (``JAX_ENABLE_X64``,
+# true unless set to false). The robotics layer imports the engine only where a
+# robot is simulated, so a robot loaded first, to read or plan it, gets the arrays
+# it got when every robot import also imported the engine.
+_os.environ.setdefault("JAX_ENABLE_X64", "true")
+if "jax" in _sys.modules:
+    _sys.modules["jax"].config.update(
+        "jax_enable_x64", _os.environ["JAX_ENABLE_X64"].lower() != "false"
+    )
+
 __version__ = "1.3.0"
 
 __all__ = ["__version__"]

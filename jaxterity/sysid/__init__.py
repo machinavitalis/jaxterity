@@ -13,23 +13,54 @@ recipes get gradients w.r.t. robot parameters *through* MJX's constraint solver
 include ``actuator``, ``inertial``, ``full_body``, and ``contact``.
 """
 
-from .diff import parameter_jacobian
-from .hybrid import (
-    ABSORBED_WARN_FRACTION,
-    HUBER_DELTA_RAD,
-    ModelCompleteness,
-    ResidualModel,
-    fit_residual,
-    model_completeness,
-    residual_gates,
-)
-from .protocol import SysidProtocol
-from .result import SysidRecipe, SysidResult
-from .uncertainty import (
-    bootstrap_covariance,
-    laplace_covariance,
-    per_parameter_variance,
-)
+from typing import TYPE_CHECKING
+
+from .._lazy import attach
+
+if TYPE_CHECKING:
+    from ._actuator import actuator
+    from ._robot_recipes import contact, full_body, inertial
+    from .diff import parameter_jacobian
+    from .hybrid import (
+        ABSORBED_WARN_FRACTION,
+        HUBER_DELTA_RAD,
+        ModelCompleteness,
+        ResidualModel,
+        fit_residual,
+        model_completeness,
+        residual_gates,
+    )
+    from .protocol import SysidProtocol
+    from .recipes import (
+        IdentifiabilityReport as IdentifiabilityReport,
+    )
+    from .recipes import (
+        bldc_identifiability as bldc_identifiability,
+    )
+    from .recipes import (
+        bldc_recipe as bldc_recipe,
+    )
+    from .recipes import (
+        dc_motor_identifiability as dc_motor_identifiability,
+    )
+    from .recipes import (
+        dc_motor_recipe as dc_motor_recipe,
+    )
+    from .recipes import (
+        design_bldc_excitation as design_bldc_excitation,
+    )
+    from .recipes import (
+        design_dc_motor_excitation as design_dc_motor_excitation,
+    )
+    from .recipes import (
+        identifiability_from_jacobian as identifiability_from_jacobian,
+    )
+    from .result import SysidRecipe, SysidResult
+    from .uncertainty import (
+        bootstrap_covariance,
+        laplace_covariance,
+        per_parameter_variance,
+    )
 
 #: Designed-excitation + identifiability-checked recipes, lazily loaded.
 _RECIPE_NAMES = frozenset(
@@ -68,26 +99,32 @@ __all__ = [
 ]
 
 
-def __getattr__(name):
-    # Lazy imports of the recipes — their implementations live in private
-    # modules (_actuator.py / _robot_recipes.py) to break a circular import:
-    # the actuators and sensors sub-packages' _base modules import from
-    # .protocol, which re-triggers this __init__ before it has finished. The
-    # private file names avoid the package/submodule attribute collision a
-    # public name would cause (e.g. ``sysid.actuator`` would otherwise
-    # resolve to the submodule rather than the function).
-    if name == "actuator":
-        from ._actuator import actuator as _actuator
-
-        return _actuator
-    if name in ("inertial", "full_body", "contact"):
-        from . import _robot_recipes
-
-        return getattr(_robot_recipes, name)
-    if name in _RECIPE_NAMES:
-        # recipes.py imports the actuator fitters (which import .protocol), so it
-        # too is loaded lazily, after this package finishes initializing.
-        from . import recipes
-
-        return getattr(recipes, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+# Each name loads its submodule on first use (jaxterity._lazy): importing the package
+# imports none of them, and so not the engine (``diff`` simulates). The recipes'
+# implementations live in private modules (``_actuator``, ``_robot_recipes``) so that a
+# public name such as ``sysid.actuator`` is the function, not a submodule.
+__getattr__, __dir__ = attach(
+    __name__,
+    {
+        ".diff": ("parameter_jacobian",),
+        ".hybrid": (
+            "ABSORBED_WARN_FRACTION",
+            "HUBER_DELTA_RAD",
+            "ModelCompleteness",
+            "ResidualModel",
+            "fit_residual",
+            "model_completeness",
+            "residual_gates",
+        ),
+        ".protocol": ("SysidProtocol",),
+        ".result": ("SysidRecipe", "SysidResult"),
+        ".uncertainty": (
+            "bootstrap_covariance",
+            "laplace_covariance",
+            "per_parameter_variance",
+        ),
+        "._actuator": ("actuator",),
+        "._robot_recipes": ("inertial", "full_body", "contact"),
+        ".recipes": tuple(sorted(_RECIPE_NAMES)),
+    },
+)
