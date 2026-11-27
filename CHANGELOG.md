@@ -6,6 +6,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **A robot system's forward pass compiles as one program**: a diagram holding a
+  robot (`Robot.build_system`, `robot.RobotBlock`, a twin's `to_diagram`) makes
+  its context with one compile of MJX's forward pass instead of one per
+  operation: the SO-101 twin's context in 57 compiles and 2 s, not 570 and 7 s,
+  and its first 0.05 s under Dopri5 in 0.46 GB, not 1.19 GB.
 - **An identification's observer compiles once, whatever its sample count**:
   the observers of `calibrate.active_identify` and `validate_excitation`,
   `objects.identify_payload` and `design_probe`, and the `sysid` robot recipes

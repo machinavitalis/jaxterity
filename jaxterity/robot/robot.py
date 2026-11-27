@@ -777,6 +777,25 @@ class _RobotSystem(LeafSystem):
         self._qacc_fn = (
             implicit.implicit_qacc(mjx, self._mjx_model) if implicit_vjp else None
         )
+        # MJX's forward pass and the derived constants as one compiled program each.
+        # The engine calls ``ode`` once outside any trace when it makes a context, and
+        # run op by op there MJX's forward compiled some 500 one-op programs (8 s on
+        # the SO-101); jitted, it compiles once, and inside a simulation's trace it is
+        # inlined as before.
+        self._forward_qacc = jax.jit(
+            lambda model, q, qd, tau: (
+                mjx.forward(
+                    model,
+                    mjx.make_data(model).replace(qpos=q, qvel=qd, qfrc_applied=tau),
+                ).qacc
+            )
+        )
+        derived = self._derived
+        self._derive = (
+            None
+            if derived is None
+            else jax.jit(lambda model: _with_derived_constants(mjx, model, derived))
+        )
 
         # index maps: link name -> body id; joint name -> dof index.
         # ``mass``, ``com`` (3-vec → body_ipos), and ``inertia_diag``
@@ -876,7 +895,6 @@ class _RobotSystem(LeafSystem):
             self.declare_input_port(name="tau")
 
     def ode(self, time, state, *inputs, **params):
-        mjx = self._mjx
         x = state.continuous_state
         q, qd = x[: self._nq], x[self._nq : self._nq + self._nv]
 
@@ -901,13 +919,12 @@ class _RobotSystem(LeafSystem):
             if (self._actuation and inputs)
             else jnp.zeros(self._nv)
         )
-        if self._derived is not None:
-            model = _with_derived_constants(mjx, model, self._derived)
+        if self._derive is not None:
+            model = self._derive(model)
         if self._qacc_fn is not None:
             qacc = self._qacc_fn(model, q, qd, tau)
         else:
-            data = mjx.make_data(model).replace(qpos=q, qvel=qd, qfrc_applied=tau)
-            qacc = mjx.forward(model, data).qacc
+            qacc = self._forward_qacc(model, q, qd, tau)
         return jnp.concatenate([self._config_derivative(q, qd), qacc])
 
     def _config_derivative(self, q, qd):
