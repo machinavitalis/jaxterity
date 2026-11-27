@@ -42,11 +42,11 @@ import dataclasses
 
 import jax
 import jax.numpy as jnp
-import jaxonomy
 import numpy as np
 from jaxonomy import SimulatorOptions
 
 from .. import compiled
+from .._sampled import states_at
 from ..data.schema import JointTelemetry
 from ..errors import CalibrationError
 from ..robot import Robot
@@ -243,13 +243,7 @@ def _build_observer(robot, target_params, excitation, options):
         for name, value in zip(target_params, values):
             sub = sub.with_parameter(name, value)
         ctx = ctx.with_subcontext(sid, sub)
-        states = [
-            jaxonomy.simulate(diagram, ctx, (0.0, t), options=options)
-            .context[sid]
-            .continuous_state
-            for t in excitation.sample_times
-        ]
-        return jnp.concatenate(states)
+        return states_at(diagram, ctx, sid, excitation.sample_times, options)
 
     return observe, system._nq, system._nv
 

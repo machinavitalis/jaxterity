@@ -67,6 +67,7 @@ import numpy as np
 from jaxonomy import SimulatorOptions
 
 from .. import compiled
+from .._sampled import states_at
 from ..calibrate.active import (
     _DEFAULT_OPTIONS,
     Excitation,
@@ -147,7 +148,6 @@ def _build_state_observer(
     """``observe(flat_params, x0) -> stacked [q, qd]`` — the payload observer
     with the probe's initial state threaded as an input (so the objective can
     differentiate w.r.t. the probe)."""
-    import jaxonomy
 
     diagram, system = attached.to_diagram(return_system=True)
     sid = system.system_id
@@ -169,13 +169,7 @@ def _build_state_observer(
             k += 3
         sub = sub.with_continuous_state(x0)
         ctx = ctx.with_subcontext(sid, sub)
-        states = [
-            jaxonomy.simulate(diagram, ctx, (0.0, t), options=options)
-            .context[sid]
-            .continuous_state
-            for t in sample_times
-        ]
-        return jnp.concatenate(states)
+        return states_at(diagram, ctx, sid, sample_times, options)
 
     return observe
 

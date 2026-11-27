@@ -46,6 +46,7 @@ import numpy as np
 from jaxonomy import SimulatorOptions
 
 from .. import compiled
+from .._sampled import states_at
 from ..calibrate.active import (
     _DEFAULT_OPTIONS,
     ActiveLink,
@@ -327,7 +328,6 @@ def _build_payload_observer(
     parameter key; the payload CoM/inertia are 3-vector leaves, so this
     observer owns the flat ↔ leaf mapping instead.
     """
-    import jaxonomy
 
     q0 = jnp.asarray(excitation.q0, dtype=float)
     qd0 = jnp.asarray(excitation.qd0, dtype=float)
@@ -350,13 +350,7 @@ def _build_payload_observer(
             sub = sub.with_parameter(f"{name}.inertia_diag", flat[k : k + 3])
             k += 3
         ctx = ctx.with_subcontext(sid, sub)
-        states = [
-            jaxonomy.simulate(diagram, ctx, (0.0, t), options=options)
-            .context[sid]
-            .continuous_state
-            for t in excitation.sample_times
-        ]
-        return jnp.concatenate(states)
+        return states_at(diagram, ctx, sid, excitation.sample_times, options)
 
     return observe, system._nq, system._nv
 

@@ -78,7 +78,11 @@ Each entry has the same shape:
   identifiability report (`excitation_identifiability`) scores a probe's
   Fisher information before any fit, physically non-negative parameters are
   bound-projected during the LM, and under-informed fits return named
-  warnings instead of silent nonsense.
+  warnings instead of silent nonsense. An identification's observer (the
+  active fit's and its limit check's, the payload fit's, the probe design's,
+  the robot recipes') integrates once across the excitation and reports the
+  state at each sample time, so its compiled program is one size whatever the
+  number of samples.
   The per-device LM recipes (`sysid.actuator` for Servo / BLDC /
   SeriesElastic) recover their identifiable parameters both on self-generated
   round-trips and on **independent-integrator** traces — telemetry produced by
@@ -130,6 +134,15 @@ Each entry has the same shape:
     telemetry. Separating them needs a locked-rotor current-step protocol with
     phase-current sensing (≥1 kHz) — not present on the LeKiwi rig, whose
     captures expose a PWM-duty proxy, not current.
+  - **A sample time off the fixed step's grid ends a step there.** The
+    observers' fixed-step RK4 (5 ms) lands on each sample and continues from it,
+    so a sample between two steps shortens one; the states then differ from an
+    integration from 0 to each sample by the step's truncation error (up to
+    9.2e-7 rad and 1.1e-4 rad/s on the SO-101 at 24 samples 8.3 ms apart), and a
+    fit from the same telemetry moves by at most 5.1e-8 (the active fit's
+    damping at seven samples, 5e-4 of its 95 % interval's half-width; the
+    inertial recipe's mass on 20 samples by 8.8e-9). Samples on the step's grid
+    (the active fit's default 0.1 and 0.2 s) give the same states to rounding.
 - **Workaround**: drive the forward-mode sysid primitives directly, as the
   SO-101 example does; trust `Kt/J`, `b`, `Fc` from the BLDC recipe and treat
   the electrical split as a prior until locked-rotor data exists.

@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Jaxterity Authors
+
+"""A system's state at given sample times, from one integration across the window.
+
+The identification observers (:mod:`jaxterity.calibrate.active`,
+:mod:`jaxterity.objects.payload`, :mod:`jaxterity.objects.probe`,
+:mod:`jaxterity.sysid`) read a robot's state at each of an excitation's sample
+times. They used to call ``jaxonomy.simulate`` once per sample, each from
+``t = 0``, inside one ``jax.jit``: the compiled program held one integration per
+sample, so its size, its compile time and the memory compiling it took grew with
+the sample count (on the SO-101 at the active fit's defaults, about 170 MB and
+5 s more per sample: 24 samples compiled in 133 s and 4.5 GB).
+
+:func:`states_at` integrates once across the window instead and reports at the
+requested times, as an ODE solver's ``t_eval`` does: one ``jaxonomy.simulate``
+in a ``jax.lax.scan`` over the samples, each segment continuing from the state
+the last one reached and ending exactly on its sample time. The program holds
+one integration whatever the number of samples.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+import jax
+import jax.numpy as jnp
+
+
+def states_at(
+    diagram: Any,
+    context: Any,
+    system_id: Any,
+    sample_times: Sequence[float],
+    options: Any,
+) -> jax.Array:
+    """``system_id``'s continuous state at each of ``sample_times``, concatenated.
+
+    Parameters
+    ----------
+    diagram, context
+        The diagram and its context at ``t = 0``.
+    system_id
+        The subsystem whose continuous state is read.
+    sample_times : sequence of float
+        Non-decreasing times, s, from 0.
+    options : jaxonomy.SimulatorOptions
+        The integration's options, the same for every segment.
+
+    Returns
+    -------
+    jax.Array
+        The states at the sample times, one after another (``n_samples * n_state``).
+    """
+    import jaxonomy
+
+    times = [float(t) for t in sample_times]
+    if any(b < a for a, b in zip([0.0, *times], times)):
+        raise ValueError(
+            f"sample times must be non-decreasing from 0; got {tuple(times)}"
+        )
+    bounds = jnp.asarray([0.0, *times])
+
+    def segment(ctx, i):
+        end = jaxonomy.simulate(
+            diagram, ctx, (bounds[i], bounds[i + 1]), options=options
+        ).context
+        return end, end[system_id].continuous_state
+
+    _, states = jax.lax.scan(segment, context, jnp.arange(len(times)))
+    return states.reshape(-1)
+
+
+__all__ = ["states_at"]

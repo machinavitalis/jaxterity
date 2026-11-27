@@ -6,6 +6,12 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **An identification's observer compiles once, whatever its sample count**:
+  the observers of `calibrate.active_identify` and `validate_excitation`,
+  `objects.identify_payload` and `design_probe`, and the `sysid` robot recipes
+  integrate once across the excitation and report at each sample time; on the
+  SO-101 at 24 samples one compiles in under a minute and 2.3 GB, not 6-9
+  minutes and up to 15.7 GB.
 - **A robot block's mass, COM, inertia and armature as inputs of its compiled
   program**: `robot.RobotBlock` computes, in its program and from the dynamic
   values, the constants MuJoCo's `mj_setConst` derives from them at the

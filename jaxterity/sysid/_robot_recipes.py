@@ -20,11 +20,11 @@ import warnings
 
 import jax
 import jax.numpy as jnp
-import jaxonomy
 import numpy as np
 from jaxonomy import SimulatorOptions
 
 from .. import compiled
+from .._sampled import states_at
 from ..data.schema import JointTelemetry
 from ..errors import JaxterityError, JaxterityWarning
 from ..robot import Robot
@@ -81,13 +81,7 @@ def _build_observer(robot: Robot, target_params: list[str], q0, qd0, sample_time
         for name, value in zip(target_params, theta):
             sub = sub.with_parameter(name, value)
         ctx = ctx.with_subcontext(sid, sub)
-        states = [
-            jaxonomy.simulate(diagram, ctx, (0.0, t), options=_OPTIONS)
-            .context[sid]
-            .continuous_state
-            for t in sample_times
-        ]
-        return jnp.concatenate(states)
+        return states_at(diagram, ctx, sid, sample_times, _OPTIONS)
 
     return observe
 
