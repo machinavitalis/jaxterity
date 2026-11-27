@@ -6,6 +6,15 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **A robot's functional dynamics runs as one program outside a jit**: the
+  `f(state, tau)` that `Robot.functional_dynamics` returns calls MJX's forward
+  pass as one compiled program, so a rollout stepped in Python no longer runs it
+  op by op: the cartpole's 100 RK4 steps in 3.5 s and 0.36 GB, not 202 s and
+  4.15 GB, to the same states bit for bit.
+- **A probe's tip-over margin compiles one integration**: `objects.probe_margin`
+  and `objects.design_probe` integrate a probe's coast once across its grid
+  instead of once per grid point, so the scene-enrollment demo's three margin
+  programs compile in 16 s, not 59 s; a margin moves by about 1e-11 m.
 - **Loading, reading or planning a robot does not import the engine**: the names
   of `jaxterity.robot`, `checkup`, `calibrate` and `sysid` load on first use, each
   where it was, so `zoo.load` and `checkup.build_capture_plan` run without

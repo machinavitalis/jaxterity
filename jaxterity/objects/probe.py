@@ -192,13 +192,11 @@ def _margin_evaluator(
     times — uniform because
     :func:`~jaxterity.checkup.stability.zmp_margins` finite-differences with a
     scalar ``dt``, and an adaptive solver's own steps are not — and returns the
-    worst margin along it. The grid points are simulated inside a single jitted
-    function (the same idiom :func:`_state_observer` uses), so ``eval_hz``
-    trades resolution against *compile* time, not just run time: keep it at the
-    capture planner's 25 Hz unless a probe is long enough to need more.
+    worst margin along it. The coast is integrated once across the grid inside a
+    single jitted function, reporting at each point (the same idiom
+    :func:`_state_observer` uses), so a finer ``eval_hz`` costs run time, not a
+    larger program to compile.
     """
-    import jaxonomy
-
     from ..checkup.stability import zmp_margins
 
     diagram, system = attached.to_diagram(return_system=True)
@@ -212,17 +210,16 @@ def _margin_evaluator(
         grid = (0.0, 0.5 * t_end, t_end)
         dt = 0.5 * t_end
 
+    # The coast integrated once across the grid, reporting at each point
+    # (:func:`~jaxterity._sampled.states_at`), so the program holds one
+    # integration whatever the grid's length.
+    times = tuple(max(t, 1e-9) for t in grid)
+
     @jax.jit
     def rollout(x0):
         context = diagram.create_context()
         context = context.with_subcontext(sid, context[sid].with_continuous_state(x0))
-        states = [
-            jaxonomy.simulate(diagram, context, (0.0, max(t, 1e-9)), options=options)
-            .context[sid]
-            .continuous_state
-            for t in grid
-        ]
-        return jnp.stack(states)
+        return states_at(diagram, context, sid, times, options).reshape(len(times), -1)
 
     def margin(x0) -> float:
         states = np.asarray(

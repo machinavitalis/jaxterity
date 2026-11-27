@@ -475,11 +475,14 @@ class Robot(eqx.Module):
         from ._system import _RobotSystem
 
         system = _RobotSystem(self, actuation=True, implicit_vjp=implicit_vjp)
-        mjx = system._mjx
         model = system._mjx_model
         nq, nv = system._nq, system._nv
         config_derivative = system._config_derivative
         qacc_fn = system._qacc_fn
+        # MJX's forward pass as the system's one compiled program: called outside
+        # any trace (a rollout stepped in Python), it runs as one program, not op
+        # by op; inside a trace it is inlined.
+        forward_qacc = system._forward_qacc
 
         if qacc_fn is not None:
             implicit_fn = qacc_fn  # non-Optional local for the closure
@@ -493,11 +496,8 @@ class Robot(eqx.Module):
 
         def f(state: jnp.ndarray, tau: jnp.ndarray) -> jnp.ndarray:
             q, qd = state[:nq], state[nq : nq + nv]
-            data = mjx.make_data(model).replace(
-                qpos=q, qvel=qd, qfrc_applied=jnp.asarray(tau)
-            )
-            data = mjx.forward(model, data)
-            return jnp.concatenate([config_derivative(q, qd), data.qacc])
+            qacc = forward_qacc(model, q, qd, jnp.asarray(tau))
+            return jnp.concatenate([config_derivative(q, qd), qacc])
 
         return f
 
