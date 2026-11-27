@@ -36,6 +36,10 @@ from jaxterity.testing import tolerances as tol
 
 pytest.importorskip("mujoco")
 
+# No two tests here share a compiled program (each differentiates a model of its own):
+# each test's are released after it.
+pytestmark = pytest.mark.usefixtures("release_programs_after_each_test")
+
 _GR = tol.gradient_rtol("float64")
 _GA = tol.gradient_atol("float64")
 

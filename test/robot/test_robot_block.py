@@ -23,6 +23,11 @@ from jaxterity.testing import tolerances as tol
 
 pytest.importorskip("mujoco")
 
+# No two tests here share a compiled program (each builds and simulates a diagram of
+# its own; the shared block only recompiles its forward pass):
+# each test's are released after it.
+pytestmark = pytest.mark.usefixtures("release_programs_after_each_test")
+
 _ROOT = Path(__file__).resolve().parents[2]
 _URDF = _ROOT / "jaxterity" / "zoo" / "so100" / "so101.urdf"
 _MJCF = _ROOT / "examples" / "assets" / "so101_mjcf"

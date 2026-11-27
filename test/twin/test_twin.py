@@ -28,6 +28,10 @@ from jaxterity.twin import Twin, so101_twin
 
 pytest.importorskip("mujoco")
 
+# No two tests here share a compiled program (each rollout builds the robot's
+# dynamics anew): each test's are released after it.
+pytestmark = pytest.mark.usefixtures("release_programs_after_each_test")
+
 
 # --- shared twin (building MJX once is the expensive part) ------------------
 
@@ -42,15 +46,6 @@ def dims(twin):
     nq = twin.robot.build_system()._nq
     nv = twin.n_servos
     return nq, nv
-
-
-@pytest.fixture(autouse=True)
-def _release_each_tests_programs():
-    """No two tests here share a compiled program (each rollout builds the
-    robot's dynamics anew), so a test's programs are dropped after it, not kept
-    to the module's end."""
-    yield
-    jax.clear_caches()
 
 
 def _battery_twin(twin, nv) -> Twin:

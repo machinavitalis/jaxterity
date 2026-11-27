@@ -69,6 +69,18 @@ def _release_compiled_programs():
     gc.collect()
 
 
+@pytest.fixture
+def release_programs_after_each_test():
+    """For a module whose tests share no compiled program: each test's programs are
+    released after it, not kept to the module's end, so the module's peak memory is
+    its heaviest test's. A module opts in with
+    ``pytestmark = pytest.mark.usefixtures("release_programs_after_each_test")``."""
+    yield
+    import jax
+
+    jax.clear_caches()
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item, nextitem):
     """After a test and pytest's hold on its fixture values, free its cycles and
