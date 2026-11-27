@@ -44,6 +44,15 @@ def dims(twin):
     return nq, nv
 
 
+@pytest.fixture(autouse=True)
+def _release_each_tests_programs():
+    """No two tests here share a compiled program (each rollout builds the
+    robot's dynamics anew), so a test's programs are dropped after it, not kept
+    to the module's end."""
+    yield
+    jax.clear_caches()
+
+
 def _battery_twin(twin, nv) -> Twin:
     return Twin(
         twin.robot,
