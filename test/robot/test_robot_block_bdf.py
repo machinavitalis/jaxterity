@@ -6,9 +6,8 @@ pose, its dry-friction rows on every joint.
 
 BDF's Newton iteration takes the block's right-hand side and its forward-mode
 Jacobian, which the rows leave as they were to rounding. At rtol 1e-10 BDF ends
-where Dopri5 does. Both runs keep every sample, so the angles compared are at the
-end: a recording whose buffer fills keeps every k-th sample, and its last can come
-up to k steps before the end.
+where Dopri5 does. Both runs keep every sample; a recording whose buffer fills
+keeps every k-th sample and then the run's last, at its end time.
 """
 
 from __future__ import annotations

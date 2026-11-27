@@ -560,9 +560,11 @@ Each entry has the same shape:
     robot without friction moves as it did with no row: along 1 s of the SO-101
     falling from its reference pose its right-hand side and Jacobian differ only
     by rounding (2.3e-13), and Dopri5 and BDF at rtol 1e-10 each end within 2e-8
-    rad of Dopri5 without the rows (`test/robot/test_robot_block_bdf.py`). Read a
-    run's end from a recording that keeps every sample: one whose buffer fills
-    keeps every k-th, and its last may come up to k steps before the end.
+    rad of Dopri5 without the rows (`test/robot/test_robot_block_bdf.py`). A
+    recording whose buffer fills keeps every k-th sample and then the run's
+    last, at its end time, and gives k as `record_stride` (Jaxonomy `68118755`):
+    BDF's 5,650-odd steps of that fall fill the default buffer, its rows are
+    every fourth, and its last row is the end, 1.1e-8 rad from Dopri5's.
     A mass, COM, inertia or armature reaches what MuJoCo derives from it: the
     block computes each joint's and body's inverse weight at the reference pose
     (`dof_invweight0`, `body_invweight0`, as `mj_setConst` does) in its program
