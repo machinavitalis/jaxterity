@@ -13,6 +13,10 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   probe's Jacobian on the SO-100: 28.9 s and 3.47 GB, now about 8 s and 1.4 GB).
   Results are bit for bit, and two or more samples lower to the same program
   byte for byte; `test_active_sysid`'s peak footprint 3.72 to 1.68 GB.
+- **Deprecated: `jaxterity.twin._SO101_C_TH`, `_SO101_R_TH` and `_SO101_K_PWR`**.
+  They warn on use (`DeprecationWarning`) and return their old values; they are
+  removed in 1.5.0. Read the SO-101's thermal parameters from its robot,
+  `robot.transmission_for(joint).thermal`.
 - **The SO-101's servo-thermal parameters live on its actuators**: `from_urdf`
   reads a `SimpleTransmission` into `robot.Transmission` (its joint, actuator
   and mechanical reduction, and the actuator's `<thermal capacitance resistance

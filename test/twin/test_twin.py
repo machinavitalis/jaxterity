@@ -453,3 +453,19 @@ def test_to_diagram_battery_simulates(twin, dims):
     diagram = twb.to_diagram()
     res = jaxonomy.simulate(diagram, diagram.create_context(), (0.0, 0.05))
     assert res is not None
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("_SO101_C_TH", 15.0), ("_SO101_R_TH", 4.0), ("_SO101_K_PWR", 6.0)],
+)
+def test_the_old_so101_thermal_names_warn_and_name_their_removal(name, value):
+    """The SO-101's thermal values live on its actuators; the module names they had
+    still answer their old values, with a DeprecationWarning that names 1.5.0."""
+    import jaxterity.twin as twin_module
+
+    with pytest.warns(DeprecationWarning, match=r"removed in 1\.5\.0"):
+        got = getattr(twin_module, name)
+    assert got == value and type(got) is float
+    with pytest.raises(AttributeError):
+        twin_module._SO101_NOT_A_NAME  # noqa: B018

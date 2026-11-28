@@ -23,6 +23,7 @@ that replaces the representative defaults with per-unit fits lives in
 
 from __future__ import annotations
 
+import warnings
 from typing import NamedTuple
 
 import jax.numpy as jnp
@@ -36,11 +37,37 @@ from .twin import Twin, TwinRollout
 #: The SO-101 servos' thermal parameters live on the robot: each ``<actuator>``
 #: in ``jaxterity/zoo/so100/so101.urdf`` carries a ``<thermal>`` element (its
 #: comment says why the values are representative, not fitted), read into
-#: ``robot.transmissions``. These names stay one release for callers that
-#: imported them; nothing in Jaxterity reads them.
-_SO101_C_TH = 15.0
-_SO101_R_TH = 4.0
-_SO101_K_PWR = 6.0
+#: ``robot.transmissions``. The module names they had, ``_SO101_C_TH``,
+#: ``_SO101_R_TH`` and ``_SO101_K_PWR``, are deprecated: they warn on use and
+#: are removed in 1.5.0 (see :func:`__getattr__`). Nothing in Jaxterity reads them.
+_DEPRECATED_SO101_THERMAL = {
+    "_SO101_C_TH": ("capacitance", 15.0),
+    "_SO101_R_TH": ("resistance", 4.0),
+    "_SO101_K_PWR": ("power_gain", 6.0),
+}
+_REMOVED_IN = "1.5.0"
+
+
+def __getattr__(name: str) -> float:
+    """The deprecated SO-101 thermal names: their old values, with a warning.
+
+    Raises
+    ------
+    AttributeError
+        For any other name, as a module does.
+    """
+    if name in _DEPRECATED_SO101_THERMAL:
+        field, value = _DEPRECATED_SO101_THERMAL[name]
+        warnings.warn(
+            f"jaxterity.twin.{name} is deprecated and is removed in {_REMOVED_IN}: "
+            "the SO-101's thermal parameters live on its actuators; read "
+            f"robot.transmission_for(joint).thermal.{field}",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 #: LeKiwi shared-battery defaults (3S LiPo bus). ``V_oc``/``R_int`` are FITTED
 #: from the real aggregate-load capture
