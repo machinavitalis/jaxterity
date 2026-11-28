@@ -70,6 +70,13 @@ def states_at(
         raise ValueError(
             f"sample times must be non-decreasing from 0; got {tuple(times)}"
         )
+    # A workaround for XLA, not a model choice: XLA inlines a scan that runs
+    # once, and the integration it then optimizes outside any loop compiles
+    # about 3.5 times slower in about 2.5 times the memory under jacfwd (see
+    # Notes). So one sample is integrated as two, the second of zero length,
+    # and dropped. test_sampled.py's
+    # test_one_sample_keeps_the_loop_two_samples_have fails if the one-sample
+    # path comes back.
     one = len(times) == 1
     if one:
         times = times * 2

@@ -74,7 +74,10 @@ def test_the_program_is_the_same_size_whatever_the_sample_count(cartpole):
 def test_one_sample_keeps_the_loop_two_samples_have(cartpole):
     """One sample compiles to a program with the scan's loop, as two do, and lands
     where one simulate does. XLA inlines a loop that runs once; on the SO-100 the
-    program it then made compiled three times slower."""
+    program it then made compiled three times slower.
+
+    This guards ``states_at``'s workaround (one sample integrated as two): a change
+    that integrates one sample alone again has one loop fewer here, and fails."""
     diagram, sid = cartpole
     one, two = (
         _observer(cartpole, times).lower().compile() for times in ((0.2,), (0.1, 0.2))
