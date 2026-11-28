@@ -6,6 +6,13 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **A one-sample observer compiles like a many-sample one**: `_sampled.states_at`
+  integrates a single sample as two, the second of zero length, so XLA keeps the
+  integration loop instead of inlining it. Under `jacfwd` the inlined loop
+  compiled about 3.5 times slower in about 2.5 times the memory (a one-sample
+  probe's Jacobian on the SO-100: 28.9 s and 3.47 GB, now about 8 s and 1.4 GB).
+  Results are bit for bit, and two or more samples lower to the same program
+  byte for byte; `test_active_sysid`'s peak footprint 3.72 to 1.68 GB.
 - **The SO-101's servo-thermal parameters live on its actuators**: `from_urdf`
   reads a `SimpleTransmission` into `robot.Transmission` (its joint, actuator
   and mechanical reduction, and the actuator's `<thermal capacitance resistance

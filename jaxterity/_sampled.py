@@ -52,6 +52,16 @@ def states_at(
     -------
     jax.Array
         The states at the sample times, one after another (``n_samples * n_state``).
+
+    Notes
+    -----
+    One sample is integrated as two, the second of zero length, and the second
+    is dropped. XLA inlines a loop that runs once, and the integration it then
+    optimizes outside any loop compiled three times slower and in two and a
+    half times the memory: on the SO-100 at the active fit's options, the
+    observer's Jacobian at one sample compiled in 26-29 s and 3.4-3.5 GB, at two
+    in 8 s and 1.4 GB. The first segment is the same either way, and so are its
+    states, bit for bit.
     """
     import jaxonomy
 
@@ -60,6 +70,9 @@ def states_at(
         raise ValueError(
             f"sample times must be non-decreasing from 0; got {tuple(times)}"
         )
+    one = len(times) == 1
+    if one:
+        times = times * 2
     bounds = jnp.asarray([0.0, *times])
 
     def segment(ctx, i):
@@ -69,6 +82,8 @@ def states_at(
         return end, end[system_id].continuous_state
 
     _, states = jax.lax.scan(segment, context, jnp.arange(len(times)))
+    if one:
+        states = states[:1]
     return states.reshape(-1)
 
 

@@ -71,6 +71,25 @@ def test_the_program_is_the_same_size_whatever_the_sample_count(cartpole):
     assert sizes[1] < 1.05 * sizes[0], sizes
 
 
+def test_one_sample_keeps_the_loop_two_samples_have(cartpole):
+    """One sample compiles to a program with the scan's loop, as two do, and lands
+    where one simulate does. XLA inlines a loop that runs once; on the SO-100 the
+    program it then made compiled three times slower."""
+    diagram, sid = cartpole
+    one, two = (
+        _observer(cartpole, times).lower().compile() for times in ((0.2,), (0.1, 0.2))
+    )
+    assert one.as_text().count(" while(") == two.as_text().count(" while(")
+    each = (
+        jaxonomy.simulate(
+            diagram, diagram.create_context(), (0.0, 0.2), options=_DEFAULT_OPTIONS
+        )
+        .context[sid]
+        .continuous_state
+    )
+    np.testing.assert_allclose(np.asarray(one()), np.asarray(each), atol=1e-12)
+
+
 def test_decreasing_sample_times_are_refused(cartpole):
     diagram, sid = cartpole
     with pytest.raises(ValueError, match="non-decreasing"):
