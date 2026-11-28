@@ -37,7 +37,7 @@ import numpy as np
 from ..diagnostics import attestation
 from ..errors import JaxterityError
 from .mjcf import to_mjcf
-from .structure import Joint, JointType, Link
+from .structure import Joint, JointType, Link, Transmission
 
 
 class CalibrationState(str, enum.Enum):
@@ -92,6 +92,12 @@ class Robot(eqx.Module):
         :class:`~jaxterity.robot.CollisionGeom` entries make ground contact.
         Static structure — it changes the attestation handle through
         the lowered MJCF. Default False.
+    transmissions : tuple[Transmission, ...]
+        The actuators driving the joints, with their description (e.g. an
+        actuator's :class:`~jaxterity.robot.ActuatorThermal`), as a URDF's
+        ``SimpleTransmission`` elements give them (static). Not identifiable
+        and not part of :meth:`parameters` or the attestation handle. Look one
+        up with :meth:`transmission_for`. Default ``()``.
     """
 
     links: tuple[Link, ...]
@@ -108,6 +114,11 @@ class Robot(eqx.Module):
     #: the attestation handle (ADR-008) so a calibrated robot's identity reflects
     #: how it was fitted.
     provenance: tuple[tuple[str, str, str], ...] = eqx.field(static=True, default=())
+    # attestation: invariant — transmissions describe the actuators; they are
+    # kept out of parameters() and the lowered MJCF, so no handle changes.
+    transmissions: tuple[Transmission, ...] = eqx.field(
+        static=True, default=(), converter=tuple
+    )
 
     # --- lookup ---------------------------------------------------------
 
@@ -120,6 +131,30 @@ class Robot(eqx.Module):
     def joint_map(self) -> dict[str, Joint]:
         """Joints keyed by name."""
         return {joint.name: joint for joint in self.joints}
+
+    def transmission_for(self, joint: str) -> Transmission | None:
+        """The transmission driving ``joint``, or ``None`` if none does.
+
+        Args
+        ----
+        joint : str
+            A joint name.
+
+        Returns
+        -------
+        Transmission | None
+            The first of :attr:`transmissions` whose ``joint`` is ``joint``.
+
+        Examples
+        --------
+        >>> from jaxterity import zoo
+        >>> zoo.load("so100").transmission_for("shoulder_pan").actuator
+        'motor1'
+        """
+        for transmission in self.transmissions:
+            if transmission.joint == joint:
+                return transmission
+        return None
 
     # --- identifiable parameters ---------------------------------------
 
@@ -199,6 +234,7 @@ class Robot(eqx.Module):
             gravity=self.gravity,
             ground_plane=self.ground_plane,
             provenance=self.provenance,
+            transmissions=self.transmissions,
         )
 
     def with_welded_joints(self, names: tuple[str, ...]) -> "Robot":
@@ -258,6 +294,7 @@ class Robot(eqx.Module):
             gravity=self.gravity,
             ground_plane=self.ground_plane,
             provenance=self.provenance,
+            transmissions=self.transmissions,
         )
 
     def with_provenance(
@@ -288,6 +325,7 @@ class Robot(eqx.Module):
             gravity=self.gravity,
             ground_plane=self.ground_plane,
             provenance=(*self.provenance, record),
+            transmissions=self.transmissions,
         )
 
     # --- lowering -------------------------------------------------------

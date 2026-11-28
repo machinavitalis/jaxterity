@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Jaxterity Authors
 
-"""Robot model abstractions — ``Robot``, ``Joint``, ``Link``, ``Frame``,
-``FramedQuantity``, and the URDF/MJCF importers (``from_urdf_bytes`` /
-``from_mjcf_bytes`` for a file someone else uploaded), and ``RobotBlock`` with
-its model-format kinds (``KINDS``).
+"""Robot model abstractions — ``Robot``, ``Joint``, ``Link``, ``Transmission``
+(with its ``ActuatorThermal``), ``Frame``, ``FramedQuantity``, and the URDF/MJCF
+importers (``from_urdf_bytes`` / ``from_mjcf_bytes`` for a file someone else
+uploaded), and ``RobotBlock`` with its model-format kinds (``KINDS``).
 """
 
 from ..parameter import ParameterSpec
@@ -19,7 +19,15 @@ from .frame import (
 from .implicit import constraint_residual, implicit_qacc
 from .mjcf import MjcfWarning, from_mjcf, from_mjcf_bytes, to_mjcf
 from .robot import CalibrationState, Robot
-from .structure import CollisionGeom, Joint, JointLimits, JointType, Link
+from .structure import (
+    ActuatorThermal,
+    CollisionGeom,
+    Joint,
+    JointLimits,
+    JointType,
+    Link,
+    Transmission,
+)
 from .upload import UploadError, UploadLimits, read_archive
 from .urdf import UrdfWarning, from_urdf, from_urdf_bytes, to_urdf
 
@@ -35,6 +43,8 @@ __all__ = [
     "JointType",
     "JointLimits",
     "CollisionGeom",
+    "Transmission",
+    "ActuatorThermal",
     "ParameterSpec",
     "Robot",
     "CalibrationState",

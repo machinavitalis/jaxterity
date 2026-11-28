@@ -3,6 +3,24 @@
 <!-- Onshape https://cad.onshape.com/documents/7715cc284bb430fe6dab4ffd/w/4fd0791b683777b02f8d975a/e/826c553ede3b7592eb9ca800 -->
 <robot name="so101_new_calib">
 
+  <!-- Jaxterity addition (the rest of this file is as vendored): each
+       <actuator> below carries a <thermal> element, its servo's lumped heat
+       model in SI units (capacitance J/K, resistance K/W, power_gain
+       W/(N*m)^2), read into jaxterity.robot.ActuatorThermal.
+
+       The values are representative bench SO-101 servo defaults, the same
+       for all six servos, pending a per-unit off-body fit: plausible lumped
+       values for a hobby serial-bus servo, ~15 J/K winding and case mass,
+       ~4 K/W to still air, ~6 W per (N*m)^2 (about R_winding / kt^2 for
+       kt ~ 1 N*m/A, R ~ 6 ohm). NOT a fitted calibration:
+       scripts/fit_twin_defaults.py (2026-07-22) ran fit_servo_thermal on the
+       real per-servo temp_C traces in
+       test/calibrate/data/lekiwi/commanded_*.json and found them
+       non-identifying (1 degC register quantization, 14-16 s excitations much
+       shorter than the servo thermal time constant, so non-physical fits,
+       r^2 ~ 0). The representative values stand until a dedicated
+       long-duration heating capture. -->
+
   <!-- Materials -->
   <material name="3d_printed">
     <color rgba="1.0 0.82 0.12 1.0"/>
@@ -346,6 +364,7 @@
     <actuator name="motor6">
       <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
       <mechanicalReduction>1</mechanicalReduction>
+      <thermal capacitance="15.0" resistance="4.0" power_gain="6.0"/>
     </actuator>
   </transmission>
 
@@ -366,6 +385,7 @@
     <actuator name="motor5">
       <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
       <mechanicalReduction>1</mechanicalReduction>
+      <thermal capacitance="15.0" resistance="4.0" power_gain="6.0"/>
     </actuator>
   </transmission>
 
@@ -386,6 +406,7 @@
     <actuator name="motor4">
       <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
       <mechanicalReduction>1</mechanicalReduction>
+      <thermal capacitance="15.0" resistance="4.0" power_gain="6.0"/>
     </actuator>
   </transmission>
 
@@ -407,6 +428,7 @@
     <actuator name="motor3">
       <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
       <mechanicalReduction>1</mechanicalReduction>
+      <thermal capacitance="15.0" resistance="4.0" power_gain="6.0"/>
     </actuator>
   </transmission>
 
@@ -427,6 +449,7 @@
     <actuator name="motor2">
       <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
       <mechanicalReduction>1</mechanicalReduction>
+      <thermal capacitance="15.0" resistance="4.0" power_gain="6.0"/>
     </actuator>
   </transmission>
 
@@ -447,6 +470,7 @@
     <actuator name="motor1">
       <hardwareInterface>hardware_interface/PositionJointInterface</hardwareInterface>
       <mechanicalReduction>1</mechanicalReduction>
+      <thermal capacitance="15.0" resistance="4.0" power_gain="6.0"/>
     </actuator>
   </transmission> 
 

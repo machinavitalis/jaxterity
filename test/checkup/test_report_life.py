@@ -158,6 +158,12 @@ def test_a_report_builds_the_units_twin_bound_to_its_serial(standing):
     )
 
 
+def test_a_reports_twin_reads_its_thermal_parameters_from_the_robot(standing):
+    unit = standing.twin()
+    for field, value in (("C_th", 15.0), ("R_th", 4.0), ("k_pwr", 6.0)):
+        assert getattr(unit, field).tolist() == [value] * len(_JOINTS)
+
+
 def test_a_bench_report_builds_a_twin_without_a_battery():
     bench = _checkup([_DATA / "commanded_shoulder_pan.json"])
     unit = bench.twin()

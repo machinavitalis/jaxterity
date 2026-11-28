@@ -6,6 +6,18 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **The SO-101's servo-thermal parameters live on its actuators**: `from_urdf`
+  reads a `SimpleTransmission` into `robot.Transmission` (its joint, actuator
+  and mechanical reduction, and the actuator's `<thermal capacitance resistance
+  power_gain>` as `robot.ActuatorThermal`), kept in `Robot.transmissions` and
+  looked up with `Robot.transmission_for(joint)`; `to_urdf` writes them back,
+  and another transmission type warns instead of being dropped silently. The
+  SO-101 URDF's six actuators carry the values the twin builders kept as module
+  constants (15 J/K, 4 K/W, 6 W/(N·m)²), and `so101_twin`, `lekiwi_twin` and
+  `CheckupReport.twin` read each DOF's from the robot; a `C_th`, `R_th` or
+  `k_pwr` given still overrides, and a DOF without them is refused, naming its
+  joint. Every robot's `parameters()` and attestation handle, and each twin's
+  arrays and handle, are as before, bit for bit.
 - **A robot's functional dynamics runs as one program outside a jit**: the
   `f(state, tau)` that `Robot.functional_dynamics` returns calls MJX's forward
   pass as one compiled program, so a rollout stepped in Python no longer runs it

@@ -5,8 +5,11 @@
 ecosystem).
 
 Source: TheRobotStudio/SO-ARM100 (``Simulation/SO101/so101_new_calib.urdf``),
-Apache-2.0. The vendored URDF is unmodified; its mesh references are kept as
-opaque handles (geometry is not loaded — inertials drive the dynamics).
+Apache-2.0. The vendored URDF is unmodified but for one addition: each
+``<actuator>`` carries a ``<thermal>`` element, its servo's representative
+(not fitted) heat model, read into :class:`~jaxterity.robot.ActuatorThermal`
+(the file's header comment says why). Its mesh references are kept as opaque
+handles (geometry is not loaded — inertials drive the dynamics).
 """
 
 from __future__ import annotations

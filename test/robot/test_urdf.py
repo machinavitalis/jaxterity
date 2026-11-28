@@ -1,16 +1,29 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Jaxterity Authors
 
-"""URDF importer tests: parse, warnings, round-trip, simulate."""
+"""URDF importer tests: parse, warnings, round-trip, simulate, transmissions."""
 
 from __future__ import annotations
+
+import dataclasses
+import pathlib
 
 import jaxonomy
 import numpy as np
 import pytest
 from jaxonomy import SimulatorOptions
 
-from jaxterity.robot import JointType, Robot, UrdfWarning, from_urdf, to_urdf
+from jaxterity import zoo
+from jaxterity.errors import JaxterityError
+from jaxterity.robot import (
+    ActuatorThermal,
+    JointType,
+    Robot,
+    Transmission,
+    UrdfWarning,
+    from_urdf,
+    to_urdf,
+)
 
 pytest.importorskip("mujoco")
 
@@ -124,3 +137,154 @@ def test_imported_robot_simulates(tmp_path):
     x = np.asarray(res.context[sysm.system_id].continuous_state)
     assert x.shape == (4,)  # [q1, q2, qd1, qd2]
     assert np.all(np.isfinite(x))
+
+
+# --- transmissions: the actuators and their thermal parameters ---------------
+
+_SO101_URDF = (
+    pathlib.Path(__file__).parents[2] / "jaxterity" / "zoo" / "so100" / "so101.urdf"
+)
+_SO101_ACTUATORS = {
+    "shoulder_pan": "motor1",
+    "shoulder_lift": "motor2",
+    "elbow_flex": "motor3",
+    "wrist_flex": "motor4",
+    "wrist_roll": "motor5",
+    "gripper": "motor6",
+}
+#: The SO-101's attestation handles and parameter count from before transmissions
+#: were read: reading them must not move a robot's identity.
+_SO101_HANDLE = "dab1e5f8e16a96af38e5a6066d9059307d17e21351b90ea487f1e4ca32124c9c"
+_SO101_CALIBRATED_HANDLE = (
+    "d9c58eeb8a95f7d14636e83fd32a73da4038d25ef57d9f69daa4a1c503bd9766"
+)
+_SO101_N_PARAMETERS = 45
+
+
+def _with_transmission(body: str) -> str:
+    return _ARM_URDF.replace("</robot>", body + "\n</robot>")
+
+
+_J1_TRANSMISSION = """
+  <transmission name="j1_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="j1"><hardwareInterface>EffortJointInterface</hardwareInterface></joint>
+    <actuator name="m1">
+      <mechanicalReduction>-2.5</mechanicalReduction>
+      {thermal}
+    </actuator>
+  </transmission>"""
+
+
+def test_the_so101_transmissions_are_read_with_their_thermal_values():
+    robot = from_urdf(_SO101_URDF)
+    assert len(robot.transmissions) == 6
+    thermal = ActuatorThermal(capacitance=15.0, resistance=4.0, power_gain=6.0)
+    for joint, actuator in _SO101_ACTUATORS.items():
+        transmission = robot.transmission_for(joint)
+        assert transmission == Transmission(
+            name=f"{joint}_trans",
+            joint=joint,
+            actuator=actuator,
+            reduction=1.0,
+            thermal=thermal,
+        )
+    assert robot.transmission_for("gripper_frame_joint") is None
+
+
+def test_to_urdf_round_trips_transmissions(tmp_path):
+    so101 = from_urdf(_SO101_URDF)
+    to_urdf(so101, tmp_path / "so101.urdf")
+    assert from_urdf(tmp_path / "so101.urdf").transmissions == so101.transmissions
+
+    # A reversed reduction other than 1, and an actuator without thermal
+    # parameters.
+    arm = from_urdf(
+        _write(tmp_path, _with_transmission(_J1_TRANSMISSION.format(thermal="")))
+    )
+    assert arm.transmissions == (
+        Transmission(name="j1_trans", joint="j1", actuator="m1", reduction=-2.5),
+    )
+    to_urdf(arm, tmp_path / "arm_out.urdf")
+    assert from_urdf(tmp_path / "arm_out.urdf").transmissions == arm.transmissions
+
+
+def test_transmissions_leave_the_handle_and_parameters_as_they_were():
+    robot = from_urdf(_SO101_URDF)
+    bare = dataclasses.replace(robot, transmissions=())
+    assert robot.attestation_handle == bare.attestation_handle == _SO101_HANDLE
+    assert robot.parameters().keys() == bare.parameters().keys()
+    assert len(robot.parameters()) == _SO101_N_PARAMETERS
+    assert all(".thermal" not in key for key in robot.parameters())
+    calibrated = zoo.calibrated("so100")
+    assert calibrated.transmissions == robot.transmissions
+    assert calibrated.attestation_handle == _SO101_CALIBRATED_HANDLE
+    assert sorted(calibrated.parameters()) == sorted(robot.parameters())
+
+
+def test_every_rebuild_of_a_robot_keeps_its_transmissions():
+    from jaxterity.objects import RigidPayload, attach_payload
+
+    robot = from_urdf(_SO101_URDF)
+    rebuilt = (
+        robot.with_parameters({"shoulder_pan.damping": 0.2}),
+        robot.with_welded_joints(("gripper",)),
+        robot.with_provenance(("recipe", "1", "hash")),
+        attach_payload(robot, RigidPayload(attach_link="gripper_frame_link")),
+    )
+    for other in rebuilt:
+        assert other.transmissions == robot.transmissions
+
+
+def test_another_transmission_type_warns_and_is_skipped(tmp_path):
+    body = _J1_TRANSMISSION.format(thermal="").replace(
+        "transmission_interface/SimpleTransmission",
+        "transmission_interface/DifferentialTransmission",
+    )
+    with pytest.warns(UrdfWarning, match="unsupported type .*DifferentialTransmission"):
+        robot = from_urdf(_write(tmp_path, _with_transmission(body)))
+    assert robot.transmissions == ()
+
+
+def test_a_transmission_of_a_joint_the_robot_lacks_warns(tmp_path):
+    body = _J1_TRANSMISSION.format(thermal="").replace('name="j1"', 'name="j9"')
+    with pytest.warns(UrdfWarning, match="'j9'"):
+        robot = from_urdf(_write(tmp_path, _with_transmission(body)))
+    assert robot.transmissions == ()
+
+
+@pytest.mark.parametrize(
+    "thermal, match",
+    [
+        pytest.param(
+            '<thermal capacitance="15" resistance="4"/>', "power_gain", id="missing"
+        ),
+        pytest.param(
+            '<thermal capacitance="hot" resistance="4" power_gain="6"/>',
+            "capacitance",
+            id="not-a-number",
+        ),
+        pytest.param(
+            '<thermal capacitance="15" resistance="0" power_gain="6"/>',
+            "resistance",
+            id="not-positive",
+        ),
+    ],
+)
+def test_a_malformed_thermal_element_is_refused(tmp_path, thermal, match):
+    urdf = _with_transmission(_J1_TRANSMISSION.format(thermal=thermal))
+    with pytest.raises(JaxterityError, match=match):
+        from_urdf(_write(tmp_path, urdf))
+
+
+def test_a_zero_reduction_is_refused(tmp_path):
+    body = _J1_TRANSMISSION.format(thermal="").replace(">-2.5<", ">0<")
+    with pytest.raises(JaxterityError, match="reduction must be a finite, nonzero"):
+        from_urdf(_write(tmp_path, _with_transmission(body)))
+
+
+def test_two_transmissions_on_one_joint_are_refused(tmp_path):
+    first = _J1_TRANSMISSION.format(thermal="")
+    second = first.replace('"j1_trans"', '"j1_again"')
+    with pytest.raises(JaxterityError, match="both drive joint 'j1'"):
+        from_urdf(_write(tmp_path, _with_transmission(first + second)))

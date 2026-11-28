@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Jaxterity Authors
 
-"""Kinematic structure: ``Joint`` and ``Link``.
+"""Kinematic structure: ``Joint`` and ``Link``, and the ``Transmission`` that
+drives a joint.
 
 A robot's kinematic tree is a graph of :class:`Link` (rigid bodies with inertial
 parameters) connected by :class:`Joint` (the articulation between two links).
@@ -10,6 +11,11 @@ inertials; joint damping/friction/armature) are JAX array leaves in SI units, wh
 structural metadata (names, joint type, limits) is static (ADR-007). Each
 exposes :meth:`parameter_spec` naming the leaves a sysid recipe may fit.
 
+A :class:`Transmission` (a URDF ``SimpleTransmission``) names the actuator that
+drives a joint and carries that actuator's description, such as its lumped
+:class:`ActuatorThermal` parameters. Both are frozen, hashable dataclasses: the
+robot description, not identifiable leaves.
+
 Getting the field set right here avoids URDF-importer rework downstream.
 """
 
@@ -17,12 +23,14 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import math
 from typing import Any
 
 import equinox as eqx
 import jax.numpy as jnp
 from jaxtyping import Array, Float
 
+from ..errors import JaxterityError
 from ..parameter import ParameterSpec
 from .frame import FramedQuantity, Transform
 
@@ -217,4 +225,137 @@ class Joint(eqx.Module):
         return ParameterSpec(("damping", "friction", "armature"))
 
 
-__all__ = ["JointType", "JointLimits", "Link", "Joint", "CollisionGeom"]
+def _finite_float(field: str, value: Any, *, positive: bool) -> float:
+    """``value`` as a float, refused unless finite and > 0 (``>= 0`` when not
+    ``positive``)."""
+    number = float(value)
+    if not math.isfinite(number) or number < 0.0 or (positive and number == 0.0):
+        bound = "> 0" if positive else ">= 0"
+        raise JaxterityError(
+            f"ActuatorThermal: {field} must be a finite number {bound}, got "
+            f"{value!r}. Fix: give {field} in SI units as a finite {bound} value."
+        )
+    return number
+
+
+@dataclasses.dataclass(frozen=True)
+class ActuatorThermal:
+    """An actuator's lumped single-node thermal parameters (static).
+
+    The per-servo heat model :class:`~jaxterity.physics.thermal.ServoThermal`
+    integrates: ``C dT/dt = power_gain * tau**2 - (T - T_amb) / R``. Part of the
+    robot description, read from a URDF ``<actuator>``'s ``<thermal>`` element;
+    not an identifiable robot leaf (a per-unit fit lives on a
+    :class:`~jaxterity.twin.Twin`, see
+    :func:`jaxterity.calibrate.fit_servo_thermal`).
+
+    Args
+    ----
+    capacitance : float
+        Thermal capacitance of the winding and case, J/K. Finite, > 0.
+    resistance : float
+        Thermal resistance to ambient, K/W. Finite, > 0.
+    power_gain : float
+        Heat per squared joint torque, W/(N·m)². Finite, >= 0.
+
+    Raises
+    ------
+    JaxterityError
+        If a value is not finite or is out of its bound.
+
+    Units
+    -----
+    J/K, K/W, W/(N·m)².
+
+    Examples
+    --------
+    >>> ActuatorThermal(capacitance=15.0, resistance=4.0, power_gain=6.0).resistance
+    4.0
+    """
+
+    capacitance: float
+    resistance: float
+    power_gain: float
+
+    def __post_init__(self):
+        for field, positive in (
+            ("capacitance", True),
+            ("resistance", True),
+            ("power_gain", False),
+        ):
+            number = _finite_float(field, getattr(self, field), positive=positive)
+            object.__setattr__(self, field, number)
+
+
+@dataclasses.dataclass(frozen=True)
+class Transmission:
+    """The actuator that drives a joint: a URDF ``SimpleTransmission`` (static).
+
+    One actuator, one joint, a fixed mechanical reduction (actuator motion per
+    joint motion). Not identifiable and not part of the attestation handle: the
+    robot's kinematics and parameters are unchanged by it. The actuator's own
+    description travels with it (``thermal``).
+
+    Args
+    ----
+    name : str
+        The transmission's name (the URDF ``<transmission name>``).
+    joint : str
+        The joint it drives.
+    actuator : str
+        The actuator's name (the URDF ``<actuator name>``).
+    reduction : float
+        Mechanical reduction, dimensionless. Finite and nonzero; a negative
+        one reverses the direction (as in ROS). Default 1.
+    thermal : ActuatorThermal | None
+        The actuator's thermal parameters, or ``None`` if the description
+        gives none.
+
+    Raises
+    ------
+    JaxterityError
+        If ``reduction`` is not finite and nonzero, or ``thermal`` is neither
+        an :class:`ActuatorThermal` nor ``None``.
+
+    Units
+    -----
+    ``reduction`` is dimensionless; ``thermal`` as :class:`ActuatorThermal`.
+
+    Examples
+    --------
+    >>> Transmission("pan_trans", joint="pan", actuator="motor1").reduction
+    1.0
+    """
+
+    name: str
+    joint: str
+    actuator: str
+    reduction: float = 1.0
+    thermal: ActuatorThermal | None = None
+
+    def __post_init__(self):
+        reduction = float(self.reduction)
+        if not math.isfinite(reduction) or reduction == 0.0:
+            raise JaxterityError(
+                f"Transmission {self.name!r}: reduction must be a finite, nonzero "
+                f"number, got {self.reduction!r}. Fix: give the actuator's motion "
+                "per joint motion (1 for a direct drive)."
+            )
+        object.__setattr__(self, "reduction", reduction)
+        if self.thermal is not None and not isinstance(self.thermal, ActuatorThermal):
+            raise JaxterityError(
+                f"Transmission {self.name!r}: thermal must be an ActuatorThermal "
+                f"or None, got {type(self.thermal).__name__}. Fix: pass "
+                "ActuatorThermal(capacitance=..., resistance=..., power_gain=...)."
+            )
+
+
+__all__ = [
+    "JointType",
+    "JointLimits",
+    "Link",
+    "Joint",
+    "CollisionGeom",
+    "ActuatorThermal",
+    "Transmission",
+]

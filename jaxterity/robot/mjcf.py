@@ -444,6 +444,7 @@ def _robot_from_model(m, source: str) -> "Robot":
         joints=tuple(joints),
         name=m.names.split(b"\x00")[0].decode() or "robot",
         source=source,
+        transmissions=(),  # MJCF has no URDF transmissions
     )
 
 

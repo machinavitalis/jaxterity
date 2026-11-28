@@ -114,6 +114,70 @@ def test_battery_twin_constructs(twin, dims):
     assert twb.n_servos == nv
 
 
+# --- thermal parameters read from the robot's actuators -----------------------
+
+#: ``so101_twin("SO101-0001")``'s handle, and with ``R_th=2.5``, from before its
+#: thermal parameters were read from the robot (they were module constants then):
+#: reading them must not move either.
+_SO101_TWIN_HANDLE = "ecdc88b6becea334d8265a00c44d2567a5495e68475633ddf99abba845624fc1"
+_SO101_TWIN_R_TH_2_5_HANDLE = (
+    "8b7558a7cbdc02b4c6636bac5bdca0be9d76f3ef0c2346e46b784502703cd9a3"
+)
+
+
+def test_so101_twin_reads_its_thermal_arrays_from_the_robot(twin):
+    from jaxterity.calibrate._dofs import dof_joint_names
+
+    for field, value in (("C_th", 15.0), ("R_th", 4.0), ("k_pwr", 6.0)):
+        array = np.asarray(getattr(twin, field))
+        assert array.dtype == np.float64
+        assert np.array_equal(array, np.full(6, value))
+    thermals = [
+        twin.robot.transmission_for(joint).thermal
+        for joint in dof_joint_names(twin.robot)
+    ]
+    assert np.array_equal(twin.C_th, [t.capacitance for t in thermals])
+    assert np.array_equal(twin.R_th, [t.resistance for t in thermals])
+    assert np.array_equal(twin.k_pwr, [t.power_gain for t in thermals])
+    assert twin.attestation_handle == _SO101_TWIN_HANDLE
+
+
+def test_an_explicit_thermal_value_still_overrides():
+    twin = so101_twin("SO101-0001", R_th=2.5)
+    assert np.array_equal(twin.R_th, np.full(6, 2.5))
+    assert np.array_equal(twin.C_th, np.full(6, 15.0))  # still the robot's
+    assert np.array_equal(twin.k_pwr, np.full(6, 6.0))
+    assert twin.attestation_handle == _SO101_TWIN_R_TH_2_5_HANDLE
+    same = so101_twin("SO101-0001", C_th=15.0, R_th=4.0, k_pwr=6.0)
+    assert same.attestation_handle == _SO101_TWIN_HANDLE
+
+
+def test_a_robot_without_thermal_parameters_is_refused_naming_the_joint(
+    monkeypatch,
+):
+    import dataclasses
+
+    from jaxterity import zoo
+    from jaxterity.errors import JaxterityError
+
+    robot = zoo.calibrated("so100")
+    without = dataclasses.replace(
+        robot,
+        transmissions=tuple(
+            dataclasses.replace(t, thermal=None) if t.joint == "elbow_flex" else t
+            for t in robot.transmissions
+        ),
+    )
+    monkeypatch.setattr(zoo, "calibrated", lambda name: without)
+    with pytest.raises(JaxterityError, match=r"so101_twin: .*\['elbow_flex'\]"):
+        so101_twin("SO101-0001")
+    with pytest.raises(JaxterityError, match=r"\['elbow_flex'\]"):
+        so101_twin("SO101-0001", C_th=15.0, R_th=4.0)  # k_pwr is still read
+    # With every value given, nothing is read from the robot.
+    given = so101_twin("SO101-0001", C_th=15.0, R_th=4.0, k_pwr=6.0)
+    assert np.array_equal(given.k_pwr, np.full(6, 6.0))
+
+
 # --- attestation handle (ADR-008 extended off-body) ------------------
 
 

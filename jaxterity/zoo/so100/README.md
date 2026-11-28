@@ -14,7 +14,10 @@ diagram = robot.to_diagram(q0=[0, 0, 0, 0, 0, 0])
   `wrist_roll`, `gripper` (all revolute) + a fixed `gripper_frame`.
 - **Source:** [`TheRobotStudio/SO-ARM100`](https://github.com/TheRobotStudio/SO-ARM100)
   — `Simulation/SO101/so101_new_calib.urdf`.
-- **License:** Apache-2.0. The vendored URDF is unmodified; its `<mesh>`
+- **License:** Apache-2.0. The vendored URDF is unmodified but for one
+  addition: each `<actuator>` carries a `<thermal>` element, its servo's
+  representative (not fitted) heat model, which `so101_twin` reads (the file's
+  header comment says why the values are representative). Its `<mesh>`
   references are kept as opaque handles (the STL files are **not** vendored —
   geometry isn't needed for dynamics).
 

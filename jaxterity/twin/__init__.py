@@ -10,8 +10,9 @@ the object the predictive self-check rolls forward, and the unit
 identity the attestation chain (ADR-008) binds a deployment to.
 
 :func:`so101_twin` builds a bench SO-101 twin from the calibrated zoo robot with
-representative (un-fitted) thermal defaults; :func:`lekiwi_twin` adds the shared
-battery (the brownout path); :func:`unitree_g1_twin` builds the 29-servo G1
+the representative (un-fitted) thermal parameters its URDF's actuators carry
+(:attr:`~jaxterity.robot.Transmission.thermal`); :func:`lekiwi_twin` adds the
+shared battery (the brownout path); :func:`unitree_g1_twin` builds the 29-servo G1
 unit twin with per-joint-class thermal defaults, a nominal per-servo
 actuation scale, and a **declared drift-parameter schema**
 (:func:`g1_drift_parameters`) — the canonical fit-target set the online
@@ -27,19 +28,16 @@ from typing import NamedTuple
 import jax.numpy as jnp
 
 from .. import zoo
-from ..robot import JointType
+from ..calibrate._dofs import dof_joint_names
+from ..errors import JaxterityError
+from ..robot import ActuatorThermal, JointType, Robot
 from .twin import Twin, TwinRollout
 
-#: Representative bench-SO-101 servo-thermal defaults (per DOF), pending the
-#: per-unit off-body sysid. Plausible lumped values for a hobby
-#: serial-bus servo: ~15 J/K winding+case mass, ~4 K/W to still air, ~6 W per
-#: (N·m)² (≈ R_winding / kt² for kt≈1 N·m/A, R≈6 Ω). NOT a fitted calibration:
-#: ``scripts/fit_twin_defaults.py`` (2026-07-22) ran ``fit_servo_thermal`` on
-#: the real per-servo ``temp_C`` traces in
-#: ``test/calibrate/data/lekiwi/commanded_*.json`` and found them
-#: non-identifying (1 °C register quantization, 14–16 s excitations ≪ the
-#: servo thermal time constant → non-physical fits, r² ≈ 0), so the
-#: representative values stand until a dedicated long-duration heating capture.
+#: The SO-101 servos' thermal parameters live on the robot: each ``<actuator>``
+#: in ``jaxterity/zoo/so100/so101.urdf`` carries a ``<thermal>`` element (its
+#: comment says why the values are representative, not fitted), read into
+#: ``robot.transmissions``. These names stay one release for callers that
+#: imported them; nothing in Jaxterity reads them.
 _SO101_C_TH = 15.0
 _SO101_R_TH = 4.0
 _SO101_K_PWR = 6.0
@@ -59,28 +57,81 @@ _LEKIWI_R_INT = 0.0653
 _LEKIWI_K_I = 1.5
 
 
+def _servo_thermal_arrays(
+    robot: Robot,
+    *,
+    C_th: float | None,
+    R_th: float | None,
+    k_pwr: float | None,
+    caller: str,
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """``(C_th, R_th, k_pwr)`` per actuated DOF of ``robot``, in DOF order.
+
+    Each parameter given as a float is applied to every servo; each left
+    ``None`` is read from the :class:`~jaxterity.robot.ActuatorThermal` of the
+    transmission driving the DOF's joint (J/K, K/W, W/(N·m)²). Raises a
+    :class:`JaxterityError` starting with ``caller`` and naming every joint
+    without one, when one is needed.
+    """
+    joints = dof_joint_names(robot)
+    n = len(joints)
+    thermals: list[ActuatorThermal] = []
+    if C_th is None or R_th is None or k_pwr is None:
+        missing = []
+        for joint in joints:
+            transmission = robot.transmission_for(joint)
+            if transmission is None or transmission.thermal is None:
+                missing.append(joint)
+            else:
+                thermals.append(transmission.thermal)
+        if missing:
+            raise JaxterityError(
+                f"{caller}: robot {robot.name!r} gives no actuator thermal "
+                f"parameters for joints {missing}: no transmission drives them, "
+                "or its actuator has none. Fix: add <thermal capacitance=... "
+                "resistance=... power_gain=.../> to each one's <actuator> in the "
+                "URDF (a Transmission with an ActuatorThermal in "
+                "robot.transmissions), or pass the values explicitly."
+            )
+
+    def column(value: float | None, field: str) -> jnp.ndarray:
+        if value is not None:
+            return jnp.full(n, value)
+        return jnp.asarray([getattr(thermal, field) for thermal in thermals])
+
+    return (
+        column(C_th, "capacitance"),
+        column(R_th, "resistance"),
+        column(k_pwr, "power_gain"),
+    )
+
+
 def so101_twin(
     serial: str,
     *,
-    C_th: float = _SO101_C_TH,
-    R_th: float = _SO101_R_TH,
-    k_pwr: float = _SO101_K_PWR,
+    C_th: float | None = None,
+    R_th: float | None = None,
+    k_pwr: float | None = None,
     T_amb: float = 298.15,
 ) -> Twin:
     """Build a bench SO-101 twin from the calibrated zoo robot.
 
     Loads ``zoo.calibrated("so100")`` (the SO-100/SO-101 6-DoF arm) and attaches
-    a per-DOF :class:`~jaxterity.physics.thermal.ServoThermal` with uniform
-    representative defaults. No battery (bench unit). The thermal defaults are
+    a per-DOF :class:`~jaxterity.physics.thermal.ServoThermal` whose parameters
+    are the ones the robot's actuators carry: each DOF's joint's
+    :meth:`~jaxterity.robot.Robot.transmission_for` gives its
+    :class:`~jaxterity.robot.ActuatorThermal` (from the URDF's ``<thermal>``
+    elements). No battery (bench unit). The SO-101's values are representative
     placeholders, not a per-unit fit.
 
     Args
     ----
     serial : str
         The unit's serial number.
-    C_th, R_th, k_pwr : float
+    C_th, R_th, k_pwr : float | None
         Per-servo thermal capacitance (J/K), resistance (K/W), and torque²→power
-        gain (W/(N·m)²), applied uniformly across the 6 servos.
+        gain (W/(N·m)²). A value given is applied uniformly across the 6 servos;
+        ``None`` (default) reads each servo's from the robot.
     T_amb : float
         Ambient temperature, K.
 
@@ -89,6 +140,12 @@ def so101_twin(
     Twin
         A bench SO-101 twin with 6 thermal nodes and no battery.
 
+    Raises
+    ------
+    JaxterityError
+        If a parameter is read from the robot and a DOF's joint has none; the
+        message names every such joint.
+
     Examples
     --------
     >>> twin = so101_twin("SO101-0001")  # doctest: +SKIP
@@ -96,15 +153,16 @@ def so101_twin(
     6
     """
     robot = zoo.calibrated("so100")
-    # Number of actuated DOFs (nv) from the built system (excludes FIXED joints).
-    n = robot.build_system(actuation=True)._nv
-    servo_names = tuple(f"servo_{i}" for i in range(n))
+    C, R, k = _servo_thermal_arrays(
+        robot, C_th=C_th, R_th=R_th, k_pwr=k_pwr, caller="so101_twin"
+    )
+    servo_names = tuple(f"servo_{i}" for i in range(C.shape[0]))
     return Twin(
         robot,
         serial=serial,
-        C_th=jnp.full(n, C_th),
-        R_th=jnp.full(n, R_th),
-        k_pwr=jnp.full(n, k_pwr),
+        C_th=C,
+        R_th=R,
+        k_pwr=k,
         T_amb=T_amb,
         servo_names=servo_names,
     )
@@ -113,9 +171,9 @@ def so101_twin(
 def lekiwi_twin(
     serial: str,
     *,
-    C_th: float = _SO101_C_TH,
-    R_th: float = _SO101_R_TH,
-    k_pwr: float = _SO101_K_PWR,
+    C_th: float | None = None,
+    R_th: float | None = None,
+    k_pwr: float | None = None,
     V_oc: float = _LEKIWI_V_OC,
     R_int: float = _LEKIWI_R_INT,
     k_i: float = _LEKIWI_K_I,
@@ -131,15 +189,16 @@ def lekiwi_twin(
     the zoo has no LeKiwi *mobile base* URDF yet, so there is no wheel/base body
     in the dynamics — only the arm + the shared-bus electrical model. The default
     ``V_oc``/``R_int`` are fitted from a real aggregate-load capture of one unit
-    (see ``scripts/fit_twin_defaults.py``); ``k_i`` and the thermal defaults are
-    representative, not fits.
+    (see ``scripts/fit_twin_defaults.py``); ``k_i`` and the thermal parameters
+    the robot's actuators carry are representative, not fits.
 
     Args
     ----
     serial : str
         The unit's serial number.
-    C_th, R_th, k_pwr : float
-        Per-servo thermal parameters (see :func:`so101_twin`).
+    C_th, R_th, k_pwr : float | None
+        Per-servo thermal parameters (see :func:`so101_twin`); ``None``
+        (default) reads each servo's from the robot.
     V_oc, R_int : float
         Battery open-circuit voltage (V) and internal resistance (Ω).
     k_i : float
@@ -152,6 +211,11 @@ def lekiwi_twin(
     Twin
         A battery-bearing twin (``has_battery`` is True).
 
+    Raises
+    ------
+    JaxterityError
+        If a thermal parameter is read from the robot and a DOF has none.
+
     Examples
     --------
     >>> twin = lekiwi_twin("LK-0001")  # doctest: +SKIP
@@ -159,14 +223,17 @@ def lekiwi_twin(
     True
     """
     robot = zoo.calibrated("so100")
-    n = robot.build_system(actuation=True)._nv
+    C, R, k = _servo_thermal_arrays(
+        robot, C_th=C_th, R_th=R_th, k_pwr=k_pwr, caller="lekiwi_twin"
+    )
+    n = C.shape[0]
     servo_names = tuple(f"servo_{i}" for i in range(n))
     return Twin(
         robot,
         serial=serial,
-        C_th=jnp.full(n, C_th),
-        R_th=jnp.full(n, R_th),
-        k_pwr=jnp.full(n, k_pwr),
+        C_th=C,
+        R_th=R,
+        k_pwr=k,
         V_oc=V_oc,
         R_int=R_int,
         k_i=tuple([k_i] * n),

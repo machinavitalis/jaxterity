@@ -4,12 +4,25 @@
 """URDF import/export.
 
 ``from_urdf`` parses the standard URDF subset Jaxterity needs — links with
-inertials and revolute / continuous / prismatic / fixed joints — into a
-:class:`~jaxterity.robot.Robot`. URDF is already SI (metres, radians, kg), so no
-unit conversion is needed; only the joint-origin ``rpy`` is converted to a
-rotation matrix. Unsupported features (floating/planar joints, transmissions,
-gazebo tags) raise a structured :class:`UrdfWarning` rather than being dropped
-silently. ``to_urdf`` writes a robot back out (semantic round-trip).
+inertials, revolute / continuous / prismatic / fixed joints, and
+``SimpleTransmission`` elements — into a :class:`~jaxterity.robot.Robot`. URDF is
+already SI (metres, radians, kg), so no unit conversion is needed; only the
+joint-origin ``rpy`` is converted to a rotation matrix. Unsupported features
+(floating/planar joints, other transmission types, gazebo tags) raise a
+structured :class:`UrdfWarning` rather than being dropped silently. ``to_urdf``
+writes a robot back out (semantic round-trip).
+
+A transmission's ``<actuator>`` may carry a Jaxterity ``<thermal>`` element, the
+actuator's lumped heat model in SI units (read into
+:class:`~jaxterity.robot.ActuatorThermal`)::
+
+    <actuator name="motor1">
+      <mechanicalReduction>1</mechanicalReduction>
+      <thermal capacitance="15.0" resistance="4.0" power_gain="6.0"/>
+    </actuator>
+
+``capacitance`` is J/K, ``resistance`` K/W and ``power_gain`` W/(N·m)². Other
+URDF readers ignore the element.
 
 A small stdlib (``xml.etree``) parser is used deliberately — the subset is
 narrow and this keeps URDF import dependency-free (no trimesh/networkx pull-in).
@@ -35,7 +48,14 @@ import numpy as np
 from ..errors import JaxterityError
 from .frame import Frame, FramedQuantity, Position, Transform
 from .robot import Robot
-from .structure import Joint, JointLimits, JointType, Link
+from .structure import (
+    ActuatorThermal,
+    Joint,
+    JointLimits,
+    JointType,
+    Link,
+    Transmission,
+)
 from .upload import UploadError, UploadLimits, _place, _Upload
 
 _URDF_JOINT_TYPE = {
@@ -44,6 +64,15 @@ _URDF_JOINT_TYPE = {
     "prismatic": JointType.PRISMATIC,
     "fixed": JointType.FIXED,
 }
+
+#: The transmission type the reader reads (any namespace: ROS 1's
+#: ``transmission_interface/`` and ``pr2_mechanism_model/`` alike); ``to_urdf``
+#: writes the ``transmission_interface`` form.
+_SIMPLE_TRANSMISSION = "SimpleTransmission"
+_SIMPLE_TRANSMISSION_TYPE = f"transmission_interface/{_SIMPLE_TRANSMISSION}"
+
+#: The ``<thermal>`` attributes, in :class:`ActuatorThermal` field order.
+_THERMAL_ATTRIBUTES = ("capacitance", "resistance", "power_gain")
 
 
 class UrdfWarning(UserWarning):
@@ -194,6 +223,94 @@ def _parse_joint(elem: ET.Element) -> Joint | None:
     )
 
 
+def _number(text: str | None, what: str) -> float:
+    """``text`` as a float; a :class:`JaxterityError` naming ``what`` if it is not."""
+    try:
+        return float(text if text is not None else "")
+    except ValueError:
+        raise JaxterityError(
+            f"URDF {what} must be a number, got {text!r}. Fix: write it as a "
+            "decimal number in SI units."
+        ) from None
+
+
+def _parse_transmission(
+    elem: ET.Element, joint_names: frozenset[str]
+) -> Transmission | None:
+    """A ``SimpleTransmission`` element as a :class:`Transmission`; ``None``
+    (with a :class:`UrdfWarning`) for another type or a joint the robot lacks."""
+    name = elem.get("name")
+    if name is None:
+        raise JaxterityError("URDF <transmission> is missing a 'name' attribute.")
+    type_elem = elem.find("type")
+    kind = (type_elem.text if type_elem is not None else elem.get("type")) or ""
+    kind = kind.strip()
+    if kind.rsplit("/", 1)[-1] != _SIMPLE_TRANSMISSION:
+        warnings.warn(
+            f"URDF transmission {name!r} has unsupported type {kind!r} (only "
+            f"{_SIMPLE_TRANSMISSION} is read); skipping it.",
+            UrdfWarning,
+            stacklevel=2,
+        )
+        return None
+    joint_elems, actuator_elems = elem.findall("joint"), elem.findall("actuator")
+    if len(joint_elems) != 1 or len(actuator_elems) != 1:
+        raise JaxterityError(
+            f"URDF {_SIMPLE_TRANSMISSION} {name!r} has {len(joint_elems)} <joint> "
+            f"and {len(actuator_elems)} <actuator> elements; it drives one joint "
+            "from one actuator. Fix: give it exactly one of each."
+        )
+    joint, actuator = joint_elems[0].get("name"), actuator_elems[0].get("name")
+    if joint is None or actuator is None:
+        raise JaxterityError(
+            f"URDF transmission {name!r}: its <joint> and <actuator> each need a "
+            f"'name' attribute (got joint {joint!r}, actuator {actuator!r})."
+        )
+    if joint not in joint_names:
+        warnings.warn(
+            f"URDF transmission {name!r} drives joint {joint!r}, which the robot "
+            "does not have (unknown, or skipped as unsupported); skipping it.",
+            UrdfWarning,
+            stacklevel=2,
+        )
+        return None
+    # ROS 1 puts <mechanicalReduction> in the <actuator>; the older layout puts
+    # it in the <transmission>.
+    reduction_elem = actuator_elems[0].find("mechanicalReduction")
+    if reduction_elem is None:
+        reduction_elem = elem.find("mechanicalReduction")
+    reduction = (
+        1.0
+        if reduction_elem is None
+        else _number(
+            reduction_elem.text, f"transmission {name!r} <mechanicalReduction>"
+        )
+    )
+    thermal_elem = actuator_elems[0].find("thermal")
+    thermal = None
+    if thermal_elem is not None:
+        missing = [a for a in _THERMAL_ATTRIBUTES if thermal_elem.get(a) is None]
+        if missing:
+            raise JaxterityError(
+                f"URDF transmission {name!r}: <thermal> is missing {missing}. It "
+                "needs capacitance (J/K), resistance (K/W) and power_gain "
+                "(W/(N·m)²). Fix: give all three, or drop the element."
+            )
+        thermal = ActuatorThermal(
+            *(
+                _number(thermal_elem.get(a), f"transmission {name!r} <thermal {a}>")
+                for a in _THERMAL_ATTRIBUTES
+            )
+        )
+    return Transmission(
+        name=name,
+        joint=joint,
+        actuator=actuator,
+        reduction=reduction,
+        thermal=thermal,
+    )
+
+
 def from_urdf(path) -> Robot:
     """Parse a URDF file into a :class:`~jaxterity.robot.Robot`.
 
@@ -205,13 +322,19 @@ def from_urdf(path) -> Robot:
     Returns
     -------
     Robot
-        An uncalibrated robot. Joints of unsupported type and links without
-        inertials raise a :class:`UrdfWarning` (never a silent drop).
+        An uncalibrated robot, its ``SimpleTransmission`` elements in
+        :attr:`~jaxterity.robot.Robot.transmissions`. Joints of unsupported
+        type, transmissions of another type (or of a joint the robot lacks) and
+        links without inertials raise a :class:`UrdfWarning` (never a silent
+        drop).
 
     Raises
     ------
     JaxterityError
-        If the file is not a ``<robot>`` document or a link lacks a name.
+        If the file is not a ``<robot>`` document, a link lacks a name, or a
+        ``SimpleTransmission`` is malformed (not one joint and one actuator, a
+        ``<thermal>`` without all three attributes, a value that is not a
+        number or out of its bound, two transmissions on one joint).
 
     Units / Frame
     -------------
@@ -232,8 +355,25 @@ def _robot_from_root(root: ET.Element, source: str) -> Robot:
     joints = tuple(
         j for j in (_parse_joint(e) for e in root.findall("joint")) if j is not None
     )
+    joint_names = frozenset(j.name for j in joints)
+    transmissions: dict[str, Transmission] = {}
+    for elem in root.findall("transmission"):
+        transmission = _parse_transmission(elem, joint_names)
+        if transmission is None:
+            continue
+        earlier = transmissions.get(transmission.joint)
+        if earlier is not None:
+            raise JaxterityError(
+                f"URDF transmissions {earlier.name!r} and {transmission.name!r} "
+                f"both drive joint {transmission.joint!r}. Fix: keep one."
+            )
+        transmissions[transmission.joint] = transmission
     return Robot(
-        links=links, joints=joints, name=root.get("name", "robot"), source=source
+        links=links,
+        joints=joints,
+        name=root.get("name", "robot"),
+        source=source,
+        transmissions=tuple(transmissions.values()),
     )
 
 
@@ -322,7 +462,8 @@ def to_urdf(robot: Robot, path) -> None:
     """Write a :class:`~jaxterity.robot.Robot` back out as a URDF file.
 
     Round-trips semantically: ``from_urdf`` of the output reproduces the robot's
-    links, joints, and identifiable parameters.
+    links, joints, identifiable parameters, and transmissions (each written as
+    a ``SimpleTransmission``, with its actuator's ``<thermal>`` when it has one).
     """
     root = ET.Element("robot", name=robot.name)
     for link in robot.links:
@@ -369,6 +510,21 @@ def to_urdf(robot: Robot, path) -> None:
             damping=repr(float(joint.damping)),
             friction=repr(float(joint.friction)),
         )
+    for transmission in robot.transmissions:
+        te = ET.SubElement(root, "transmission", name=transmission.name)
+        ET.SubElement(te, "type").text = _SIMPLE_TRANSMISSION_TYPE
+        ET.SubElement(te, "joint", name=transmission.joint)
+        ae = ET.SubElement(te, "actuator", name=transmission.actuator)
+        ET.SubElement(ae, "mechanicalReduction").text = repr(transmission.reduction)
+        if transmission.thermal is not None:
+            ET.SubElement(
+                ae,
+                "thermal",
+                {
+                    a: repr(getattr(transmission.thermal, a))
+                    for a in _THERMAL_ATTRIBUTES
+                },
+            )
     ET.ElementTree(root).write(path, encoding="unicode", xml_declaration=False)
 
 

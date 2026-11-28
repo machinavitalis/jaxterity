@@ -459,8 +459,10 @@ class CheckupReport:
         provenance, so the twin's handle changes with the battery fit too.
 
         What the checkup does not measure stays representative, not fitted: the
-        per-servo thermal parameters and the battery's torque-to-current gain are
-        the SO-101 / LeKiwi defaults of :func:`jaxterity.twin.lekiwi_twin`.
+        per-servo thermal parameters are the ones the robot's actuators carry
+        (each DOF's joint's :meth:`~jaxterity.robot.Robot.transmission_for`), and
+        the battery's torque-to-current gain is the LeKiwi default of
+        :func:`jaxterity.twin.lekiwi_twin`.
 
         Args
         ----
@@ -473,12 +475,20 @@ class CheckupReport:
         -------
         Twin
             The unit's twin; ``twin.serial == report.serial``.
+
+        Raises
+        ------
+        JaxterityError
+            If a DOF's joint has no actuator thermal parameters on the robot; the
+            message names every such joint.
         """
-        from ..calibrate.active import dof_joint_names
-        from ..twin import _LEKIWI_K_I, _SO101_C_TH, _SO101_K_PWR, _SO101_R_TH, Twin
+        from ..twin import _LEKIWI_K_I, Twin, _servo_thermal_arrays
 
         robot = self.apply_to(zoo.load(self.robot), previous=previous)
-        n = len(dof_joint_names(robot))
+        C_th, R_th, k_pwr = _servo_thermal_arrays(
+            robot, C_th=None, R_th=None, k_pwr=None, caller="CheckupReport.twin"
+        )
+        n = C_th.shape[0]
         battery: dict[str, Any] = {}
         provenance: tuple[tuple[str, str, str], ...] = ()
         if self.battery is not None:
@@ -493,9 +503,9 @@ class CheckupReport:
         return Twin(
             robot,
             serial=self.serial,
-            C_th=np.full(n, _SO101_C_TH),
-            R_th=np.full(n, _SO101_R_TH),
-            k_pwr=np.full(n, _SO101_K_PWR),
+            C_th=C_th,
+            R_th=R_th,
+            k_pwr=k_pwr,
             T_amb=T_amb,
             servo_names=tuple(f"servo_{i}" for i in range(n)),
             provenance=provenance,

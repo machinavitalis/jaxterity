@@ -238,6 +238,7 @@ def attach_payload(robot: Robot, payload: RigidPayload) -> Robot:
         gravity=robot.gravity,
         ground_plane=robot.ground_plane,
         provenance=robot.provenance,
+        transmissions=robot.transmissions,
     )
 
 

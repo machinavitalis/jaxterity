@@ -3,8 +3,10 @@
 # Copyright (c) 2026 The Jaxterity Authors
 """Fit the twin-builder off-body defaults from the committed real LeKiwi captures.
 
-This script is the provenance for the numbers baked into
-``jaxterity/twin/__init__.py`` (T-220). It loads the real per-unit captures
+This script is the provenance for the twin's off-body numbers (T-220): the
+battery defaults in ``jaxterity/twin/__init__.py`` and the servo-thermal
+parameters the SO-101's actuators carry (the ``<thermal>`` elements of
+``jaxterity/zoo/so100/so101.urdf``). It loads the real per-unit captures
 committed under ``test/calibrate/data/lekiwi/`` and runs the existing fit
 recipes — nothing here invents a new model:
 
@@ -14,12 +16,13 @@ recipes — nothing here invents a new model:
   is in the duty-current frame (``I = i_stall * duty``, see
   ``jaxterity/calibrate/battery.py``), so the per-servo torque→current gain
   ``k_i`` is *not* identified by this trace and stays representative.
-- **Thermal** (``_SO101_R_TH`` / ``_SO101_K_PWR``): ``fit_servo_thermal`` on
-  the real ``temp_C`` channel of each ``commanded_<joint>.json`` capture, with
-  the driving torque taken from the closed-loop equation-error calibration of
-  the same capture (``tau = K_t * load_proxy + c0``, the documented duty→torque
-  conversion from ``jaxterity/calibrate/closed_loop.py``) and ``C_th`` held at
-  the twin default. The fit is run twice per joint: on the raw trace and after
+- **Thermal** (the actuators' ``<thermal resistance=… power_gain=…>``):
+  ``fit_servo_thermal`` on the real ``temp_C`` channel of each
+  ``commanded_<joint>.json`` capture, with the driving torque taken from the
+  closed-loop equation-error calibration of the same capture
+  (``tau = K_t * load_proxy + c0``, the documented duty→torque conversion from
+  ``jaxterity/calibrate/closed_loop.py``) and ``C_th`` held at the actuators'
+  ``capacitance``. The fit is run twice per joint: on the raw trace and after
   a rolling-median glitch rejection (the Feetech temperature register shows
   obvious single-sample bus-read glitches, e.g. one-tick jumps to 150 °C).
 
@@ -55,8 +58,9 @@ THERMAL_JOINTS = (
     "gripper",
 )
 
-#: Held-known lumped thermal capacitance (J/K) — the twin default; only
-#: k_pwr/C_th and R_th·C_th are identifiable from a temperature trace.
+#: Held-known lumped thermal capacitance (J/K) — the SO-101 actuators'
+#: ``<thermal capacitance>``; only k_pwr/C_th and R_th·C_th are identifiable
+#: from a temperature trace.
 C_TH_KNOWN = 15.0
 #: Ambient during the captures, K (bench indoor).
 T_AMB = 298.15
@@ -222,9 +226,9 @@ def fit_thermal() -> None:
             "significant fit. The temp_C register is quantized to 1 C and "
             "the 14-16 s excitations are far shorter than the servo thermal "
             "time constant, so the trace carries no usable thermal signal. "
-            "The representative _SO101_{C_TH,R_TH,K_PWR} defaults stay in "
-            "place; a per-unit thermal fit needs a dedicated long-duration "
-            "(several-minute) heating capture."
+            "The representative <thermal> values on the SO-101 URDF's "
+            "actuators stay in place; a per-unit thermal fit needs a "
+            "dedicated long-duration (several-minute) heating capture."
         )
     print()
 
