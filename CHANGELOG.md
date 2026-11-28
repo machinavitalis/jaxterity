@@ -4,7 +4,7 @@ A snapshot of what Jaxterity implements today, grouped by area. For what is
 *not* yet done see [`KNOWN_GAPS.md`](KNOWN_GAPS.md); for the evidence behind
 each capability see [`CLAIMS.md`](CLAIMS.md).
 
-## [Unreleased]
+## [1.4.0] - 2026-11-28
 
 - **A one-sample observer compiles like a many-sample one**: `_sampled.states_at`
   integrates a single sample as two, the second of zero length, so XLA keeps the
@@ -221,6 +221,8 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   space, the new `null_space` field gives each unseen direction as
   `(name, coefficient)` pairs, and `raise_if_unidentifiable` names them. Full-rank
   reports are unchanged.
+- **Requires jaxonomy 3.6**: the core dependency is `jaxonomy>=3.6,<4`, the
+  release this one is validated against.
 
 ## [1.3.0] - 2026-11-09
 

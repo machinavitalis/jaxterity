@@ -575,7 +575,7 @@ Each entry has the same shape:
     by rounding (2.3e-13), and Dopri5 and BDF at rtol 1e-10 each end within 2e-8
     rad of Dopri5 without the rows (`test/robot/test_robot_block_bdf.py`). A
     recording whose buffer fills keeps every k-th sample and then the run's
-    last, at its end time, and gives k as `record_stride` (Jaxonomy `68118755`):
+    last, at its end time, and gives k as `record_stride` (jaxonomy 3.6.0):
     BDF's 5,650-odd steps of that fall fill the default buffer, its rows are
     every fourth, and its last row is the end, 1.1e-8 rad from Dopri5's.
     A mass, COM, inertia or armature reaches what MuJoCo derives from it: the

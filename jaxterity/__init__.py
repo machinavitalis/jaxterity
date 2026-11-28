@@ -28,6 +28,6 @@ if "jax" in _sys.modules:
         "jax_enable_x64", _os.environ["JAX_ENABLE_X64"].lower() != "false"
     )
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 __all__ = ["__version__"]
