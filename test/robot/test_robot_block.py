@@ -110,7 +110,14 @@ def test_the_so101_block_in_a_diagram_matches_its_own_mjx_step(so101):
 
 
 def test_a_feedback_loop_on_q_and_qd_needs_no_feedthrough(so101):
-    """q and qd are read from the state, so a PD law closes the loop."""
+    """q and qd are read from the state, so a PD law closes the loop.
+
+    Run at the module's fixed RK4 step, as the test above: what it checks is the
+    loop, not the solver. Left to ``auto`` the loop reads as stiff (the wrist's
+    5 ms mode against the shoulder's 68 s) and compiles BDF's solve over the arm,
+    52 s and 4.3 GB; BDF over the robot block is
+    ``test_robot_block_bdf.py``'s.
+    """
     builder = jaxonomy.DiagramBuilder()
     arm = builder.add(so101)
     kp = builder.add(lib.Gain(-0.5, name="kp"))  # gentle: the wrist and gripper
@@ -126,6 +133,9 @@ def test_a_feedback_loop_on_q_and_qd_needs_no_feedthrough(so101):
         diagram,
         diagram.create_context(),
         (0.0, 0.1),
+        options=SimulatorOptions(
+            math_backend="jax", ode_solver_method="rk4", max_minor_step_size=_DT
+        ),
         recorded_signals={"q": arm.output_ports[0]},
     )
     q = np.asarray(res.outputs["q"])

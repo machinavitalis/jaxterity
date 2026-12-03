@@ -15,6 +15,10 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   one-sample probe runs the two-sample program and keeps its first row: on the
   SO-100 a still probe's identifiability report takes 0.02 s, not 15.6 s.
   States and Jacobians are bit for bit.
+- **The robot block's feedback-loop test runs at a fixed step**: the PD loop
+  in `test_robot_block.py` runs at the module's RK4 step instead of `auto`,
+  which reads the loop as stiff and compiles BDF's solve over the arm. The
+  test's peak goes from 4.32 to 0.79 GB and its time from 57.7 to 28.8 s.
 
 ## [1.4.0] - 2026-11-28
 
