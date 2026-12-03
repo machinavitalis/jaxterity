@@ -46,7 +46,7 @@ import numpy as np
 from jaxonomy import SimulatorOptions
 
 from .. import compiled
-from .._sampled import states_at
+from .._sampled import segment_bounds, states_between
 from ..data.schema import JointTelemetry
 from ..errors import CalibrationError
 from ..robot import Robot
@@ -164,62 +164,99 @@ def design_coast_excitation(
     )
 
 
-def _observer_key(robot, target_params, excitation, options):
+def _observer_key(robot, target_params, segments, options):
     """What decides the observer's program: the robot's content, the parameters
-    it takes, the excitation (initial state and sample times) and the options."""
+    it takes, its number of integration segments and the options. The excitation's
+    initial state and sample times are the program's arguments, so excitations
+    with as many segments share it."""
     return (
         "jaxterity.calibrate.active.observer",
         compiled.robot_key(robot),
         tuple(target_params),
-        excitation,
+        segments,
         compiled.options_key(options),
     )
+
+
+class _Observer:
+    """``observe(values) -> stacked states`` for one excitation.
+
+    Calls the program its robot, parameters, segment count and options share,
+    with this excitation's initial state and segment bounds as arguments, and
+    keeps the rows that are its samples (a one-sample excitation integrates two
+    segments; see :func:`~jaxterity._sampled.segment_bounds`). The same wrapper
+    serves the program's forward-mode Jacobian, whose rows are the states'.
+    """
+
+    def __init__(self, program, excitation, n_state):
+        bounds, rows = segment_bounds(excitation.sample_times)
+        self.program = program
+        self._x0 = np.concatenate(
+            [
+                np.asarray(excitation.q0, dtype=float),
+                np.asarray(excitation.qd0, dtype=float),
+            ]
+        )
+        self._bounds = np.asarray(bounds, dtype=float)
+        self._keep = None if rows == len(bounds) - 1 else rows * n_state
+
+    def __call__(self, values):
+        out = self.program(values, self._x0, self._bounds)
+        return out if self._keep is None else out[: self._keep]
+
+
+def _program(robot, target_params, excitation, options):
+    """The compiled observer program for ``excitation``'s segment count, and the key it
+    is kept under in :mod:`jaxterity.compiled`."""
+    bounds, _rows = segment_bounds(excitation.sample_times)
+    key = _observer_key(robot, target_params, len(bounds) - 1, options)
+    built = compiled.get(
+        key, lambda: _build_observer(robot, tuple(target_params), options)
+    )
+    return key, built
 
 
 def _make_observer(robot, target_params, excitation, options):
     """Return a jitted ``observe(values) -> stacked states`` (sysid_so101 idiom).
 
-    Kept in :mod:`jaxterity.compiled` under :func:`_observer_key`, so a second
-    call for the same robot, parameters, excitation and options reuses the
-    compiled program instead of tracing and compiling it again.
+    Its program is kept in :mod:`jaxterity.compiled` under :func:`_observer_key`,
+    so a second call for the same robot, parameters, segment count and options
+    reuses the compiled program instead of tracing and compiling it again, for
+    this excitation or another with as many sample times.
     """
-    return compiled.get(
-        _observer_key(robot, target_params, excitation, options),
-        lambda: _build_observer(robot, tuple(target_params), excitation, options),
-    )
+    _key, (program, nq, nv) = _program(robot, target_params, excitation, options)
+    return _Observer(program, excitation, nq + nv), nq, nv
 
 
 def _observer_jacobian(robot, target_params, excitation, options):
     """``jax.jit(jax.jacfwd(observe))`` for :func:`_make_observer`'s observer,
-    kept beside it, so every fit, covariance and refit of it shares one."""
-    observe, _nq, _nv = _make_observer(robot, target_params, excitation, options)
-    return compiled.jacobian(
-        _observer_key(robot, target_params, excitation, options), observe
-    )
+    kept beside its program, so every fit, covariance and refit of it, and of
+    every excitation with as many sample times, shares one."""
+    key, (program, nq, nv) = _program(robot, target_params, excitation, options)
+    return _Observer(compiled.jacobian(key, program), excitation, nq + nv)
 
 
-def _build_observer(robot, target_params, excitation, options):
-    """Build the jitted observer :func:`_make_observer` keeps.
+def _build_observer(robot, target_params, options):
+    """Build the jitted observer program :func:`_make_observer` keeps.
 
-    Builds the diagram once with the excitation's initial state; overrides the
-    ``target_params`` in the context per call; simulates to each sample time and
-    stacks the full states ``[q, qd]``. Forward-mode-friendly (adjoint off).
+    ``program(values, x0, bounds)`` builds the diagram's context, sets the
+    robot's state to ``x0`` (``[q0, qd0]``) and the ``target_params`` to
+    ``values``, integrates across ``bounds`` and stacks the full states
+    ``[q, qd]`` at each segment's end. Forward-mode-friendly (adjoint off).
     """
-    q0 = jnp.asarray(excitation.q0, dtype=float)
-    qd0 = jnp.asarray(excitation.qd0, dtype=float)
-    diagram, system = robot.to_diagram(q0=q0, qd0=qd0, return_system=True)
+    diagram, system = robot.to_diagram(return_system=True)
     sid = system.system_id
 
     @jax.jit
-    def observe(values):
+    def program(values, x0, bounds):
         ctx = diagram.create_context()
-        sub = ctx[sid]
+        sub = ctx[sid].with_continuous_state(x0)
         for name, value in zip(target_params, values):
             sub = sub.with_parameter(name, value)
         ctx = ctx.with_subcontext(sid, sub)
-        return states_at(diagram, ctx, sid, excitation.sample_times, options)
+        return states_between(diagram, ctx, sid, bounds, options).reshape(-1)
 
-    return observe, system._nq, system._nv
+    return program, system._nq, system._nv
 
 
 def _forward_mode_lm(

@@ -63,8 +63,22 @@ def states_at(
     in 8 s and 1.4 GB. The first segment is the same either way, and so are its
     states, bit for bit.
     """
-    import jaxonomy
+    bounds, rows = segment_bounds(sample_times)
+    states = states_between(diagram, context, system_id, jnp.asarray(bounds), options)
+    if rows < states.shape[0]:
+        states = states[:rows]
+    return states.reshape(-1)
 
+
+def segment_bounds(sample_times: Sequence[float]) -> tuple[tuple[float, ...], int]:
+    """The integration's segment bounds for ``sample_times``, and how many of
+    its segments are samples.
+
+    The bounds start at 0 and end on each sample time. One sample is integrated
+    as two, the second of zero length (see :func:`states_at`'s Notes), so its
+    bounds are ``(0, t, t)`` and one of the two segments is a sample. Raises
+    ``ValueError`` if the times are not non-decreasing from 0.
+    """
     times = [float(t) for t in sample_times]
     if any(b < a for a, b in zip([0.0, *times], times)):
         raise ValueError(
@@ -73,14 +87,28 @@ def states_at(
     # A workaround for XLA, not a model choice: XLA inlines a scan that runs
     # once, and the integration it then optimizes outside any loop compiles
     # about 3.5 times slower in about 2.5 times the memory under jacfwd (see
-    # Notes). So one sample is integrated as two, the second of zero length,
-    # and dropped. test_sampled.py's
+    # states_at's Notes). So one sample is integrated as two, the second of
+    # zero length, and dropped. test_sampled.py's
     # test_one_sample_keeps_the_loop_two_samples_have fails if the one-sample
     # path comes back.
-    one = len(times) == 1
-    if one:
+    rows = len(times)
+    if rows == 1:
         times = times * 2
-    bounds = jnp.asarray([0.0, *times])
+    return (0.0, *times), rows
+
+
+def states_between(
+    diagram: Any, context: Any, system_id: Any, bounds: jax.Array, options: Any
+) -> jax.Array:
+    """``system_id``'s continuous state at the end of each segment ``bounds``
+    marks, one row per segment.
+
+    One ``jaxonomy.simulate`` in a ``jax.lax.scan``, each segment continuing
+    from the state the last reached. ``bounds`` (from :func:`segment_bounds`)
+    may be a traced argument: a program that takes it, and the initial state,
+    as arguments serves every excitation with as many segments.
+    """
+    import jaxonomy
 
     def segment(ctx, i):
         end = jaxonomy.simulate(
@@ -88,10 +116,8 @@ def states_at(
         ).context
         return end, end[system_id].continuous_state
 
-    _, states = jax.lax.scan(segment, context, jnp.arange(len(times)))
-    if one:
-        states = states[:1]
-    return states.reshape(-1)
+    _, states = jax.lax.scan(segment, context, jnp.arange(bounds.shape[0] - 1))
+    return states
 
 
-__all__ = ["states_at"]
+__all__ = ["segment_bounds", "states_at", "states_between"]

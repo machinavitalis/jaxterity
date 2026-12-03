@@ -4,6 +4,18 @@ A snapshot of what Jaxterity implements today, grouped by area. For what is
 *not* yet done see [`KNOWN_GAPS.md`](KNOWN_GAPS.md); for the evidence behind
 each capability see [`CLAIMS.md`](CLAIMS.md).
 
+## [Unreleased]
+
+- **An excitation with as many samples runs the observer another compiled**:
+  the observers of `calibrate.active_identify`, `validate_excitation` and
+  `excitation_identifiability` take the excitation's initial state and sample
+  times as arguments of one program per robot, target parameters, sample count
+  and options, where each excitation compiled its own. A second probe of as
+  many samples compiles neither the observer nor its Jacobian, and a
+  one-sample probe runs the two-sample program and keeps its first row: on the
+  SO-100 a still probe's identifiability report takes 0.02 s, not 15.6 s.
+  States and Jacobians are bit for bit.
+
 ## [1.4.0] - 2026-11-28
 
 - **A one-sample observer compiles like a many-sample one**: `_sampled.states_at`

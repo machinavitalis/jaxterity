@@ -10,8 +10,10 @@ the cartpole and two sample times, so each compile is small.
 
 from __future__ import annotations
 
+import collections
 import hashlib
 
+import jax.monitoring as monitoring
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -19,6 +21,7 @@ import pytest
 from jaxterity import compiled, zoo
 from jaxterity.calibrate.active import (
     _DEFAULT_OPTIONS,
+    Excitation,
     _make_observer,
     _observer_jacobian,
     design_coast_excitation,
@@ -27,6 +30,19 @@ from jaxterity.calibrate.active import (
 pytest.importorskip("mujoco")
 
 _TARGETS = ("cart_to_pole.damping",)
+
+_COMPILE = "/jax/core/compile/backend_compile_duration"
+#: The programs XLA compiles while counting, by name.
+_compiled: collections.Counter = collections.Counter()
+_counting = [False]
+
+
+def _count(name: str, _secs: float, **kwargs: object) -> None:
+    if _counting[0] and name == _COMPILE:
+        _compiled[str(kwargs.get("fun_name"))] += 1
+
+
+monitoring.register_event_duration_secs_listener(_count)
 
 
 @pytest.fixture(autouse=True)
@@ -77,18 +93,51 @@ def test_it_is_keyed_on_the_robots_content_not_its_identity(cartpole, coast):
     """A second load of the same robot reuses the program; a changed value does not."""
     first = _make_observer(cartpole, _TARGETS, coast, _DEFAULT_OPTIONS)
     again = _make_observer(zoo.load("cartpole"), _TARGETS, coast, _DEFAULT_OPTIONS)
-    assert again[0] is first[0]
+    assert again[0].program is first[0].program
     heavier = cartpole.with_parameters(
         {"pole.mass": 2.0 * float(cartpole.parameters()["pole.mass"])}
     )
     assert compiled.robot_key(heavier) != compiled.robot_key(cartpole)
     other = _make_observer(heavier, _TARGETS, coast, _DEFAULT_OPTIONS)
-    assert other[0] is not first[0]
-    # Another excitation or other options are other programs too.
-    shorter = design_coast_excitation(cartpole, speed=0.5, sample_times=(0.4,))
+    assert other[0].program is not first[0].program
+    # More sample times are another program too.
+    longer = design_coast_excitation(cartpole, speed=0.5, sample_times=(0.4, 0.8, 1.2))
     assert (
-        _make_observer(cartpole, _TARGETS, shorter, _DEFAULT_OPTIONS)[0] is not first[0]
+        _make_observer(cartpole, _TARGETS, longer, _DEFAULT_OPTIONS)[0].program
+        is not first[0].program
     )
+
+
+def test_an_excitation_with_as_many_samples_compiles_nothing_new(cartpole, coast):
+    """The excitation's initial state and sample times are the program's arguments:
+    another of as many samples runs the observer and Jacobian the first compiled,
+    and so does one of one sample, integrated as two segments (its first kept)."""
+    values = jnp.asarray([0.05])
+
+    def run(excitation):
+        observe, _nq, _nv = _make_observer(
+            cartpole, _TARGETS, excitation, _DEFAULT_OPTIONS
+        )
+        jac = _observer_jacobian(cartpole, _TARGETS, excitation, _DEFAULT_OPTIONS)
+        return np.asarray(observe(values)), np.asarray(jac(values))
+
+    run(coast)
+    faster = design_coast_excitation(cartpole, speed=0.2, sample_times=(0.3, 0.7))
+    still = Excitation(q0=(0.0, 0.0), qd0=(0.0, 0.0), sample_times=(0.4,))
+    twice = Excitation(q0=(0.0, 0.0), qd0=(0.0, 0.0), sample_times=(0.4, 0.4))
+    _compiled.clear()
+    _counting[0] = True
+    try:
+        run(faster)
+        one = run(still)
+        two = run(twice)
+    finally:
+        _counting[0] = False
+    # Nothing compiled but the one-op slice that keeps a one-sample run's first row.
+    assert not [name for name in _compiled if "slice" not in name], dict(_compiled)
+    # A one-sample run's states and Jacobian rows: its two-segment run's first.
+    assert one[0].shape == (4,) and one[1].shape == (4, 1)
+    assert np.array_equal(one[0], two[0][:4]) and np.array_equal(one[1], two[1][:4])
 
 
 def test_it_is_bounded_and_cleared_on_request():
