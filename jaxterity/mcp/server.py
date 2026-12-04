@@ -9,7 +9,8 @@ tool. The layered S1–S4 API and the sysid recipes are registered here as
 well, and so are the **oracle verbs** (``oracle_simulate_plan`` /
 ``oracle_what_if`` / ``oracle_identify_payload``) — the physics answers an
 LLM planner cannot get from language. ``flight_x500_response`` flies the zoo's
-X500 on its cascaded controller. Launch with ``jaxterity mcp serve``
+X500 on its cascaded controller and ``flight_x500_hover_power`` reports its
+hover current and endurance. Launch with ``jaxterity mcp serve``
 (stdio transport).
 
 ``fastmcp`` is an optional dependency (the ``[mcp]`` extra); importing this

@@ -28,6 +28,8 @@ thermal domains:
 - :mod:`jaxterity.physics.thermal_network` — :class:`ThermalNetwork`: two-node
   winding/housing per servo, driver/amplifier nodes, inter-servo conduction,
   ambient coupling.
+- :mod:`jaxterity.physics.propulsion_network` — Jaxonomy's electric propulsion
+  units, several on one battery.
 
 and the structural/environmental effects the body model leaves out:
 
@@ -68,6 +70,7 @@ from .power_tree import (
     fit_power_tree,
     servo_currents,
 )
+from .propulsion_network import PropulsionNetwork, add_propulsion_network
 from .thermal import (
     ServoThermal,
     dissipated_power,
@@ -89,6 +92,9 @@ from .thermal_network import (
 )
 
 __all__ = [
+    # propulsion units on a shared pack (acausal)
+    "PropulsionNetwork",
+    "add_propulsion_network",
     "ServoThermal",
     "dissipated_power",
     "thermal_steady_state",

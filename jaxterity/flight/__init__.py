@@ -6,11 +6,14 @@
 ``position → velocity → attitude → body rate → allocation``, each loop a block at
 its own discrete rate (:mod:`.blocks`), each law a pure function (:mod:`.laws`),
 and :func:`quadrotor_diagram` closing them around an airframe such as
-:func:`x500_airframe`.
+:func:`x500_airframe`, with ideal rotors behind a first-order speed lag.
 
-The controller reads the true state: there is no estimator, no sensor model in
-the loop, no mission or mode logic. World z points up and the rotors push along
-body ``+z``.
+:func:`quadrotor_system` is the electric aircraft: the same cascade with speed
+controllers, motors and propellers on one battery (:mod:`.propulsion`) and air
+whose density follows altitude (:mod:`.environment`).
+
+World z points up and the rotors push along body ``+z``. Everything is
+simulation on nominal values.
 """
 
 from .blocks import (
@@ -21,6 +24,7 @@ from .blocks import (
     RotorForce,
     VelocityController,
 )
+from .environment import AirData
 from .laws import (
     RateLaw,
     VelocityLaw,
@@ -32,6 +36,22 @@ from .laws import (
     velocity_law,
     velocity_setpoint,
 )
+from .propulsion import (
+    Circuit,
+    ElectricPropulsion,
+    HoverPoint,
+    PackSpec,
+    PropulsionSpec,
+    SpeedController,
+    duty_for_speed,
+    hover_endurance,
+    hover_point,
+    open_circuit_voltage,
+    propeller_thrust,
+    propeller_torque,
+    propulsion_derivative,
+    solve_circuit,
+)
 from .quadrotor import (
     Airframe,
     FlightBlocks,
@@ -39,6 +59,7 @@ from .quadrotor import (
     quadrotor_diagram,
     x500_airframe,
 )
+from .system import QuadrotorSystem, quadrotor_system
 
 __all__ = [
     "PositionController",
@@ -61,4 +82,21 @@ __all__ = [
     "LoopRates",
     "FlightBlocks",
     "quadrotor_diagram",
+    "PropulsionSpec",
+    "PackSpec",
+    "ElectricPropulsion",
+    "SpeedController",
+    "Circuit",
+    "solve_circuit",
+    "propulsion_derivative",
+    "duty_for_speed",
+    "HoverPoint",
+    "hover_point",
+    "hover_endurance",
+    "open_circuit_voltage",
+    "propeller_thrust",
+    "propeller_torque",
+    "AirData",
+    "quadrotor_system",
+    "QuadrotorSystem",
 ]

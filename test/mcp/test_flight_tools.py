@@ -11,7 +11,11 @@ import json
 import pytest
 
 from jaxterity.errors import JaxterityError
-from jaxterity.mcp.flight_tools import FLIGHT_TOOLS, flight_x500_response
+from jaxterity.mcp.flight_tools import (
+    FLIGHT_TOOLS,
+    flight_x500_hover_power,
+    flight_x500_response,
+)
 
 pytest.importorskip("mujoco")
 
@@ -52,3 +56,19 @@ def test_the_server_registers_the_flight_tool():
 
     names = {t.name for t in asyncio.run(server.build_server().list_tools())}
     assert {fn.__name__ for fn in FLIGHT_TOOLS} <= names
+
+
+def test_the_hover_power_tool_reports_the_hover_point_and_endurance():
+    out = flight_x500_hover_power()
+    assert out["power_w"] == pytest.approx(
+        out["pack_voltage_v"] * out["pack_current_a"]
+    )
+    assert 600.0 < out["endurance_s"] < 900.0
+    high = flight_x500_hover_power(field_elevation_m=3000.0)
+    assert high["air_density_kg_m3"] < out["air_density_kg_m3"]
+    assert high["rotor_speed_rad_s"] > out["rotor_speed_rad_s"]
+    assert high["endurance_s"] < out["endurance_s"]
+    with pytest.raises(JaxterityError, match="soc_end"):
+        flight_x500_hover_power(soc=0.5, soc_end=0.6)
+    with pytest.raises(JaxterityError, match="field_elevation_m"):
+        flight_x500_hover_power(field_elevation_m=float("nan"))

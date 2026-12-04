@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Jaxterity Authors
 
-"""MCP tool for the flight cascade: fly the X500 to a setpoint and report.
+"""MCP tools for flight: the X500 flown to a setpoint, and its hover power.
 
-The tool is pure JSON in and out. It answers from the nominal X500 entry with
+Each tool is pure JSON in and out. It answers from the nominal X500 entry with
 full state feedback (:mod:`jaxterity.flight`), not from a calibrated vehicle,
 and says so in its answer.
 """
@@ -142,6 +142,77 @@ def flight_x500_response(
     }
 
 
-FLIGHT_TOOLS = (flight_x500_response,)
+def flight_x500_hover_power(
+    soc: float = 1.0,
+    soc_end: float = 0.2,
+    field_elevation_m: float = 0.0,
+) -> dict[str, Any]:
+    """The X500's hover point on its electric propulsion model, and endurance.
 
-__all__ = ["flight_x500_response", "FLIGHT_TOOLS"]
+    Nominal values and an illustrative pack: not a calibrated vehicle, and not
+    compared with a flight.
+
+    Args
+    ----
+    soc : float
+        State of charge the hover is taken at, in ``(0, 1]``.
+    soc_end : float
+        Charge at which the hover ends, below ``soc``.
+    field_elevation_m : float
+        Height above mean sea level, m; it sets the air density.
+
+    Returns
+    -------
+    dict
+        ``rotor_speed_rad_s``, ``duty``, ``motor_current_a``,
+        ``pack_current_a``, ``pack_voltage_v``, ``power_w``,
+        ``air_density_kg_m3``, ``endurance_s`` (quasi-static, from ``soc`` to
+        ``soc_end``) and ``vehicle``.
+
+    Examples
+    --------
+    >>> out = flight_x500_hover_power()
+    >>> 0.4 < out["duty"] < 0.8, out["endurance_s"] > 300.0
+    (True, True)
+    """
+    from jaxonomy.library import isa_density
+
+    from ..flight import hover_endurance, hover_point
+    from ..zoo import x500
+
+    if not 0.0 <= soc_end < soc <= 1.0:
+        raise JaxterityError(
+            f"need 0 <= soc_end < soc <= 1, got soc={soc}, soc_end={soc_end}."
+        )
+    if not -500.0 <= field_elevation_m <= 6000.0:
+        raise JaxterityError(
+            f"field_elevation_m must be in [-500, 6000], got {field_elevation_m}."
+        )
+    density = float(isa_density(float(field_elevation_m)))
+    unit, pack = x500.propulsion(), x500.battery()
+    thrust = x500.MASS * 9.81 / 4.0
+    point = hover_point(unit, pack, thrust, soc=soc, density=density)
+    if not 0.0 < float(point.duty) < 1.0:
+        raise JaxterityError(
+            f"the pack cannot hover the X500 at soc={soc}, "
+            f"field_elevation_m={field_elevation_m}."
+        )
+    endurance = hover_endurance(
+        unit, pack, thrust, soc_start=soc, soc_end=soc_end, density=density
+    )
+    return {
+        "vehicle": "zoo x500, nominal parameters, illustrative pack",
+        "rotor_speed_rad_s": float(point.speed),
+        "duty": float(point.duty),
+        "motor_current_a": float(point.motor_current),
+        "pack_current_a": float(point.current),
+        "pack_voltage_v": float(point.voltage),
+        "power_w": float(point.power),
+        "air_density_kg_m3": density,
+        "endurance_s": float(endurance),
+    }
+
+
+FLIGHT_TOOLS = (flight_x500_response, flight_x500_hover_power)
+
+__all__ = ["flight_x500_response", "flight_x500_hover_power", "FLIGHT_TOOLS"]

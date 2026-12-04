@@ -47,6 +47,7 @@ from ...robot._rotation import quat_to_matrix
 
 if TYPE_CHECKING:  # the rotor layer is an engine block's module: see rotors()
     from ...actuators import RotorDrive, Rotors
+    from ...flight.propulsion import PackSpec, PropulsionSpec
 
 #: Vendored mesh-free MJCF. ``URDF_PATH`` aliases it so the generic zoo
 #: machinery (golden-path lookup) works unchanged for this MJCF-sourced robot.
@@ -88,6 +89,9 @@ TAU_UP = 0.0125
 TAU_DOWN = 0.025
 #: Rotor-drag coefficient [N per (rad/s) per (m/s)] (``rotorDragCoefficient``).
 DRAG_COEFFICIENT = 8.06428e-05
+#: Propeller diameter assumed by :func:`propulsion` [m] (10 inch). The source
+#: model gives rotor coefficients, not a propeller.
+PROP_DIAMETER = 0.254
 
 
 def _with_floating_base(robot: Robot) -> Robot:
@@ -157,6 +161,60 @@ def rotor_drive(*, w0=None, name: str = "rotor_drive") -> RotorDrive:
         max_speed=MAX_SPEED,
         w0=w0,
         name=name,
+    )
+
+
+def propulsion() -> PropulsionSpec:
+    """One motor and propeller of the electric propulsion model.
+
+    A propeller of :data:`PROP_DIAMETER` whose static coefficients reproduce
+    :data:`K_F` and :data:`K_M` at sea-level density, on a 920 rpm/V motor of
+    142 mΩ (the maker's figures for a T-Motor MN2212 V2.0 KV920, as Jaxonomy's
+    propulsion example quotes them). The shaft inertia and the supply
+    resistance are illustrative. None of it was measured on this airframe.
+
+    Frame
+    -----
+    shaft.
+
+    Units
+    -----
+    SI.
+    """
+    from ...flight.propulsion import PropulsionSpec
+
+    return PropulsionSpec.for_rotor_constants(
+        K_F,
+        K_M,
+        diameter=PROP_DIAMETER,
+        motor_resistance=0.142,
+        motor_constant=60.0 / (2.0 * math.pi * 920.0),
+        inertia=3.5e-5,
+        supply_resistance=0.02,
+    )
+
+
+def battery() -> PackSpec:
+    """An illustrative four-cell, 5 A·h pack: not a product's data.
+
+    Frame
+    -----
+    pack terminals.
+
+    Units
+    -----
+    A·h, V, ohm, F.
+    """
+    from ...flight.propulsion import PackSpec
+
+    cell = (3.2, 3.6, 3.7, 3.8, 3.97, 4.2)
+    return PackSpec(
+        capacity=5.0,
+        soc_points=(0.0, 0.1, 0.2, 0.5, 0.8, 1.0),
+        voltage_points=tuple(4.0 * v for v in cell),
+        resistance=0.015,
+        polarisation_resistance=0.02,
+        polarisation_capacitance=500.0,
     )
 
 
@@ -256,6 +314,8 @@ __all__ = [
     "rotors",
     "rotor_drive",
     "rotor_dynamics",
+    "propulsion",
+    "battery",
     "hover_rotor_speeds",
     "hover_thrust",
     "hover_control",
@@ -271,6 +331,7 @@ __all__ = [
     "TAU_UP",
     "TAU_DOWN",
     "DRAG_COEFFICIENT",
+    "PROP_DIAMETER",
     "MJCF_PATH",
     "URDF_PATH",
     "SOURCE",

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 
+import equinox as eqx
 import jax.numpy as jnp
 import numpy as np
 from jaxonomy.framework.leaf_system import LeafSystem
@@ -393,8 +394,9 @@ class ControlAllocator(LeafSystem):
 class RotorForce(LeafSystem):
     """The airframe's rotors: shaft speeds to a floating base's generalized force.
 
-    Inputs ``speeds`` (rad/s per rotor), ``q`` (7), ``qd`` (6) and ``wind``
-    (3, world, m/s); output ``force`` (6), to add to a floating-base
+    Inputs ``speeds`` (rad/s per rotor), ``q`` (7), ``qd`` (6), ``wind``
+    (3, world, m/s) and, with ``density_input``, ``density`` (kg/m³);
+    output ``force`` (6), to add to a floating-base
     :class:`~jaxterity.robot.RobotBlock`'s ``tau``. See
     :func:`~jaxterity.actuators.rotor_generalized_force`.
 
@@ -404,6 +406,11 @@ class RotorForce(LeafSystem):
         Geometry and coefficients.
     drag_coefficient : float
         Rotor-drag coefficient (dynamic parameter).
+    density_input : bool
+        Take the air density from an input: ``k_f`` and ``k_m`` are then scaled
+        by ``density / reference_density``. The drag term is not scaled.
+    reference_density : float
+        The density the rotors' coefficients were taken at, kg/m³.
     """
 
     def __init__(
@@ -411,22 +418,34 @@ class RotorForce(LeafSystem):
         rotors: Rotors,
         *,
         drag_coefficient: float = 0.0,
+        density_input: bool = False,
+        reference_density: float = 1.225,
         name: str = "rotor_force",
     ):
         super().__init__(name=name)
         self.rotors = rotors
+        self.reference_density = float(reference_density)
         self.declare_dynamic_parameter(
             "drag_coefficient", jnp.asarray(drag_coefficient, dtype=float)
         )
-        for port in ("speeds", "q", "qd", "wind"):
+        ports = ("speeds", "q", "qd", "wind")
+        for port in ports + (("density",) if density_input else ()):
             self.declare_input_port(name=port)
         self.declare_output_port(
             self._force, name="force", default_value=jnp.asarray(np.zeros(6))
         )
 
-    def _force(self, time, state, speeds, q, qd, wind, **params):
+    def _force(self, time, state, speeds, q, qd, wind, *density, **params):
+        rotors = self.rotors
+        if density:
+            scale = density[0] / self.reference_density
+            rotors = eqx.tree_at(
+                lambda r: (r.k_f, r.k_m),
+                rotors,
+                (rotors.k_f * scale, rotors.k_m * scale),
+            )
         return rotor_generalized_force(
-            self.rotors,
+            rotors,
             speeds,
             q,
             qd,

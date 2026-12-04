@@ -24,6 +24,13 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   (`zoo.crazyflie.rotor_dynamics`, `rotors`, `hover_rotor_speeds`), with
   thrust, torque and horizontal-drag coefficients from gym-pybullet-drones
   (MIT), in PX4's motor order.
+- **Electric propulsion for the quadrotor** (`jaxterity.flight`):
+  `quadrotor_system` flies the cascade through speed controllers, motors and
+  propellers on one battery (`ElectricPropulsion`, `PropulsionSpec`,
+  `PackSpec`, `hover_point`, `hover_endurance`), with air density from
+  altitude; checked against Jaxonomy's compiled propulsion units
+  (`physics.add_propulsion_network`). `zoo.x500.propulsion`, `battery`, and the
+  MCP tool `flight_x500_hover_power`. `RotorForce` can take the air density.
 - **A GNSS receiver and a barometric altimeter** (`sensors.GNSS`,
   `sensors.Barometer`): sampled, with seeded white noise and random-walk bias;
   GNSS adds latency and dropout windows that hold the last fix and clear

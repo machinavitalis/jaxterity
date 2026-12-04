@@ -95,8 +95,10 @@ Each entry has the same shape:
   trajectory was compared with a flown one. The Holybro kit sheet gives a
   wheelbase (500 mm against the model's 492 mm) and no weight, inertia or
   thrust to check the rest against. It is uncalibrated
-  (`zoo.calibrated("x500")` raises). There is no body drag, battery, motor idle
-  speed, ground contact geometry or sensor placement.
+  (`zoo.calibrated("x500")` raises). There is no body drag, motor idle speed,
+  ground contact geometry or sensor placement. Its motor, propeller and pack
+  (`propulsion()`, `battery()`) are a maker's motor figures and illustrative
+  values, none of them this airframe's parts.
 - **The Crazyflie's rotor values** are likewise a source model's, not measured
   here, with no motor lag and no drag along the thrust axis; no controller is
   tuned for it.
@@ -119,6 +121,26 @@ Each entry has the same shape:
 - **Workaround**: for another airframe, build an `Airframe` and retune; for
   estimated rather than true state, put an estimator block between the body and
   the loops.
+
+### Electric propulsion
+
+- **Area**: `jaxterity/flight/propulsion.py`, `physics/propulsion_network.py`
+- **Status**: partial
+- **What works**: motors and propellers on one battery in the flight loop, as an
+  averaged model checked against Jaxonomy's compiled units.
+- **What it is not**: compared with a bench or a flight. The averaged block
+  drops the motor inductance. Thrust and torque are static (no inflow or
+  advance ratio), there is no iron loss, no-load current, heating, low-voltage
+  cut-off or temperature dependence, and the pack's resistance does not change
+  with charge. The speed controller is a feed-forward map and a proportional
+  gain on the true shaft speed, not any product's firmware. The allocator still
+  bounds speed commands by the airframe's top speed, not by what the sagging
+  pack can reach. The controllers' thrust map is at sea-level density, so a
+  hover started at a 3000 m field sags about 0.75 m before the velocity
+  integrator takes it up. One battery cannot be shared by calling Jaxonomy's unit
+  builder several times (it fails to compile), so the compiled reference joins
+  four units to the pack outside the circuit, through a half-millisecond lag.
+- **Workaround**: none needed for flight-loop studies at the stated fidelity.
 
 ### GNSS receiver and barometric altimeter
 

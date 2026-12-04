@@ -238,6 +238,28 @@ q = result.outputs["q"]                   # [x, y, z, qw, qx, qy, qz] over time
 - Full state feedback on a nominal model: no estimator, no ground, not checked
   against flight (see `KNOWN_GAPS.md`).
 
+With motors, propellers and a battery in the loop, build the electric system
+instead (same cascade, `network=True` flies Jaxonomy's compiled units, which
+need the `bdf` solver and are slow):
+
+```python
+from jaxterity.flight import quadrotor_system, x500_airframe
+from jaxterity.zoo import x500
+
+system = quadrotor_system(
+    x500_airframe(), x500.propulsion(), x500.battery(),
+    position_setpoint=[1.0, 0.0, 0.0], soc0=0.9,
+)
+result = jaxonomy.simulate(
+    system.diagram, system.context(), (0.0, 5.0), options=options,
+    recorded_signals={"soc": system.propulsion.output_ports[1],
+                      "current": system.propulsion.output_ports[3]},
+)
+```
+
+`hover_point` and `hover_endurance` give the hover current and endurance without
+simulating.
+
 ### Layered code-as-policies API
 
 ```python
@@ -732,6 +754,8 @@ and referenced by id (ADR-008), so artifacts are not re-passed per call:
 - **Flight** — `flight_x500_response(position_m, yaw_deg, duration_s,
   wind_mps, force_n)`: the nominal X500 flown from a hover to a setpoint;
   settling time, overshoot, errors and saturation.
+  `flight_x500_hover_power(soc, soc_end, field_elevation_m)`: hover speed,
+  duty, current, power and endurance on the electric propulsion model.
 - `ping` — health check.
 
 ## Pitfalls & idioms (from consumer sessions)

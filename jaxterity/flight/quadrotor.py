@@ -90,6 +90,57 @@ class FlightBlocks(NamedTuple):
     body: RobotBlock
 
 
+class _Cascade(NamedTuple):
+    """The cascade's blocks, before or after wiring."""
+
+    position: PositionController
+    velocity: VelocityController
+    attitude: AttitudeController
+    rate: RateController
+    allocator: ControlAllocator
+
+
+def _add_cascade(
+    builder, airframe, rates, position, velocity, attitude, rate
+) -> _Cascade:
+    """Add the four loops and the allocator to ``builder``."""
+    return _Cascade(
+        position=builder.add(
+            PositionController(rate_hz=rates.position, **(position or {}))
+        ),
+        velocity=builder.add(
+            VelocityController(
+                airframe.mass, rate_hz=rates.velocity, **(velocity or {})
+            )
+        ),
+        attitude=builder.add(
+            AttitudeController(rate_hz=rates.attitude, **(attitude or {}))
+        ),
+        rate=builder.add(
+            RateController(airframe.inertia, rate_hz=rates.rate, **(rate or {}))
+        ),
+        allocator=builder.add(ControlAllocator(airframe.rotors)),
+    )
+
+
+def _wire_cascade(builder, c: _Cascade, *, position_setpoint, yaw_setpoint, q, qd):
+    """Connect the loops to their setpoints and to the state they fly on."""
+    for source, destination in (
+        (position_setpoint, c.position.input_ports[0]),
+        (q, c.position.input_ports[1]),
+        (c.position.output_ports[0], c.velocity.input_ports[0]),
+        (qd, c.velocity.input_ports[1]),
+        (yaw_setpoint, c.velocity.input_ports[2]),
+        (c.velocity.output_ports[0], c.attitude.input_ports[0]),
+        (q, c.attitude.input_ports[1]),
+        (c.attitude.output_ports[0], c.rate.input_ports[0]),
+        (qd, c.rate.input_ports[1]),
+        (c.velocity.output_ports[1], c.allocator.input_ports[0]),
+        (c.rate.output_ports[0], c.allocator.input_ports[1]),
+    ):
+        builder.connect(source, destination)
+
+
 def quadrotor_diagram(
     airframe: Airframe,
     *,
@@ -159,26 +210,21 @@ def quadrotor_diagram(
         return builder.add(Constant(jnp.asarray(value, dtype=float), name=name))
 
     force_in = jnp.concatenate([jnp.asarray(external_force, dtype=float), jnp.zeros(3)])
+    position_source = constant(position_setpoint, "position_setpoint")
+    yaw_source = constant(yaw_setpoint, "yaw_setpoint")
+    wind_source = constant(wind, "wind")
+    disturbance = constant(force_in, "disturbance")
+    cascade = _add_cascade(builder, airframe, rates, position, velocity, attitude, rate)
     blocks = FlightBlocks(
-        position_setpoint=constant(position_setpoint, "position_setpoint"),
-        yaw_setpoint=constant(yaw_setpoint, "yaw_setpoint"),
-        wind=constant(wind, "wind"),
-        disturbance=constant(force_in, "disturbance"),
-        position=builder.add(
-            PositionController(rate_hz=rates.position, **(position or {}))
-        ),
-        velocity=builder.add(
-            VelocityController(
-                airframe.mass, rate_hz=rates.velocity, **(velocity or {})
-            )
-        ),
-        attitude=builder.add(
-            AttitudeController(rate_hz=rates.attitude, **(attitude or {}))
-        ),
-        rate=builder.add(
-            RateController(airframe.inertia, rate_hz=rates.rate, **(rate or {}))
-        ),
-        allocator=builder.add(ControlAllocator(airframe.rotors)),
+        position_setpoint=position_source,
+        yaw_setpoint=yaw_source,
+        wind=wind_source,
+        disturbance=disturbance,
+        position=cascade.position,
+        velocity=cascade.velocity,
+        attitude=cascade.attitude,
+        rate=cascade.rate,
+        allocator=cascade.allocator,
         drive=builder.add(
             RotorDrive(
                 airframe.rotors.n_rotors,
@@ -196,18 +242,15 @@ def quadrotor_diagram(
     total = builder.add(Adder(2, name="total_force"))
     q, qd = blocks.body.output_ports
 
+    _wire_cascade(
+        builder,
+        cascade,
+        position_setpoint=blocks.position_setpoint.output_ports[0],
+        yaw_setpoint=blocks.yaw_setpoint.output_ports[0],
+        q=q,
+        qd=qd,
+    )
     wires = [
-        (blocks.position_setpoint.output_ports[0], blocks.position.input_ports[0]),
-        (q, blocks.position.input_ports[1]),
-        (blocks.position.output_ports[0], blocks.velocity.input_ports[0]),
-        (qd, blocks.velocity.input_ports[1]),
-        (blocks.yaw_setpoint.output_ports[0], blocks.velocity.input_ports[2]),
-        (blocks.velocity.output_ports[0], blocks.attitude.input_ports[0]),
-        (q, blocks.attitude.input_ports[1]),
-        (blocks.attitude.output_ports[0], blocks.rate.input_ports[0]),
-        (qd, blocks.rate.input_ports[1]),
-        (blocks.velocity.output_ports[1], blocks.allocator.input_ports[0]),
-        (blocks.rate.output_ports[0], blocks.allocator.input_ports[1]),
         (blocks.allocator.output_ports[0], blocks.drive.input_ports[0]),
         (blocks.drive.output_ports[0], blocks.force.input_ports[0]),
         (q, blocks.force.input_ports[1]),

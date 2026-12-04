@@ -41,7 +41,26 @@ diagram, blocks = quadrotor_diagram(x500_airframe(), position_setpoint=[1, 0, 0]
 ```
 
 closes the cascade of `jaxterity.flight` around this entry, with full state
-feedback.
+feedback and ideal rotors behind a speed lag.
+
+## With motors, propellers and a battery
+
+```python
+from jaxterity.flight import quadrotor_system, x500_airframe
+from jaxterity.zoo import x500
+
+system = quadrotor_system(x500_airframe(), x500.propulsion(), x500.battery())
+```
+
+| quantity | value | from |
+|---|---|---|
+| propeller | 0.254 m; `C_T` 0.0662, `C_Q` 0.00417 | the coefficients that give `k_f`, `k_m` above at 1.225 kg/m³ |
+| motor | 920 rpm/V, 0.142 Ω | maker's figures for a T-Motor MN2212 V2.0 KV920, as Jaxonomy's propulsion example quotes them |
+| shaft inertia, supply resistance | 3.5e-5 kg·m², 0.02 Ω | illustrative |
+| pack | 4 cells, 5 A·h, 0.015 Ω, RC 0.02 Ω and 500 F | illustrative |
+
+On these the hover draws 17.6 A at 16.2 V from a full pack (285 W) and lasts
+about 12.5 minutes down to 20 % charge. None of it was measured.
 
 ## Rotors
 
@@ -137,5 +156,6 @@ applied as well.
   was measured on a vehicle or compared with a flight.
 - ⏳ **Not modelled:** inflow (thrust falling with climb speed), ground effect,
   blade flapping, the rolling moment of the discs in side flow, rotor
-  gyroscopics, body drag, battery sag, and the motors' idle speed (the source's
-  PX4 configuration idles them at 150 rad/s; here the lower bound is 0).
+  gyroscopics, body drag, and the motors' idle speed (the source's PX4
+  configuration idles them at 150 rad/s; here the lower bound is 0). Battery
+  sag is modelled only with the electric propulsion above.
