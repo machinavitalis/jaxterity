@@ -120,6 +120,24 @@ Each entry has the same shape:
   estimated rather than true state, put an estimator block between the body and
   the loops.
 
+### GNSS receiver and barometric altimeter
+
+- **Area**: `jaxterity/sensors/gnss.py`, `barometer.py`
+- **Status**: partial
+- **What works**: sampled readings with seeded white noise and a random-walk
+  bias; GNSS latency and dropout windows.
+- **What it is not**: a model of any receiver or part. Every noise value
+  defaults to zero and none is shipped. GNSS reports local metres, with no
+  geodetic coordinates, antenna offset, satellite geometry, correlated
+  (Gauss-Markov) error or velocity bias, and its latency is a whole number of
+  sample periods. The barometer reads altitude, with no atmosphere, pressure,
+  temperature or airflow effect. `validate` checks the white noise of a still
+  trace only; bias, walk and latency have no fitter. The key is fixed when the
+  block is built. A block sampling an output at the same instant reads the
+  previous sample. No MCP tool, and the flight controller does not use them.
+- **Workaround**: rebuild the block to change the seed; feed a pressure model
+  and your own sensor block if pressure is what the consumer reads.
+
 ### System-identification recipes
 
 - **Area**: `jaxterity/sysid/` recipe layer

@@ -369,8 +369,24 @@ fitters are exercised against synthetic traces only (see `KNOWN_GAPS.md`
 | A pneumatic cylinder | `PneumaticCylinder` | Valve conductance, critical ratio, dead volumes |
 | A multirotor motor whose ESC reports rpm | `RotorDrive` | Spin-up and spin-down time constants, top speed (`RotorSpeedTelemetry`; rotor geometry and `k_f`/`k_m` live in `Rotors`) |
 | A current reading you are turning into torque | `CurrentSense` | Gain, offset, bandwidth, quantization — before they become a wrong `K_t` |
+| A GNSS receiver | `GNSS` | White noise of position and velocity from a still log (`GNSSTelemetry`); latency and dropout windows are yours to set |
+| A barometric altimeter | `Barometer` | White noise from a still log (`BarometerTelemetry`); it reads altitude, not pressure |
 | A servo reporting whole-degree temperatures | `TemperatureSensor` | Offset, sensor lag, step — and `quantization_floor` says what a fit *cannot* resolve |
 | A bus between controller and joint | `BusChannel` | Latency, jitter, drop rate (`phase_lag_deg`: 5 ms at 10 Hz is 18° a fit will call damping) |
+
+`GNSS` and `Barometer` add their noise in the forward model (the IMU and the
+other transducers keep it as metadata). Give them the run's key to repeat a run:
+
+```python
+import jax
+from jaxterity.sensors import GNSS, Barometer
+
+key = jax.random.PRNGKey(7)  # the run's seed
+gnss = GNSS(dt=0.1, noise_std_position=(0.8, 0.8, 1.5), noise_std_velocity=0.1,
+            latency_s=0.1, dropouts=[(10.0, 15.0)], key=key)  # your receiver's numbers
+baro = Barometer(dt=0.02, noise_std=0.2, bias_walk=0.01, key=key)
+# inputs: world position and velocity (GNSS), altitude (Barometer)
+```
 
 Two **networks** rather than devices, built on Jaxonomy's acausal layer
 (`pip install 'jaxterity[acausal]'`):

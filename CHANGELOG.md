@@ -24,6 +24,10 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   (`zoo.crazyflie.rotor_dynamics`, `rotors`, `hover_rotor_speeds`), with
   thrust, torque and horizontal-drag coefficients from gym-pybullet-drones
   (MIT), in PX4's motor order.
+- **A GNSS receiver and a barometric altimeter** (`sensors.GNSS`,
+  `sensors.Barometer`): sampled, with seeded white noise and random-walk bias;
+  GNSS adds latency and dropout windows that hold the last fix and clear
+  `valid`. `GNSSTelemetry` and `BarometerTelemetry` feed their `validate`.
 - **An excitation with as many samples runs the observer another compiled**:
   the observers of `calibrate.active_identify`, `validate_excitation` and
   `excitation_identifiability` take the excitation's initial state and sample

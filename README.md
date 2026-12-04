@@ -71,9 +71,9 @@ differentiable end to end.
 - **Calibrate** — forward-mode system identification of inertial, friction, and
   actuator parameters from telemetry, with covariance and provenance.
 - **Devices** — calibrated actuator and sensor models (DC motor, servo, BLDC,
-  harmonic drive, series-elastic; IMU, encoder, force/torque) you can fit and
-  validate, and a rotor layer for multirotors (speeds to wrench, allocation,
-  motor lag).
+  harmonic drive, series-elastic; IMU, encoder, force/torque, GNSS, barometer)
+  you can fit and validate, and a rotor layer for multirotors (speeds to
+  wrench, allocation, motor lag).
 - **Control** — whole-body control primitives and a layered, agent-friendly
   "code-as-policies" API (raw torque → skills → high-level goals).
 - **Twins & safety** — per-unit attested digital twins, a predictive self-check

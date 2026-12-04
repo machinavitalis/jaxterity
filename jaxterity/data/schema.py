@@ -230,6 +230,29 @@ class MagnetometerTelemetry(Telemetry):
     )
 
 
+class GNSSTelemetry(Telemetry):
+    """Position and velocity fixes of a receiver in one local frame."""
+
+    frame: str
+    position: np.ndarray  # (n, 3)
+    velocity: np.ndarray  # (n, 3)
+
+    CHANNELS: ClassVar[tuple[ChannelSpec, ...]] = (
+        ChannelSpec("position", "m", frame="world", description="local position"),
+        ChannelSpec("velocity", "m/s", frame="world", description="velocity"),
+    )
+
+
+class BarometerTelemetry(Telemetry):
+    """Altitude reported by a barometric altimeter."""
+
+    altitude: np.ndarray  # (n,)
+
+    CHANNELS: ClassVar[tuple[ChannelSpec, ...]] = (
+        ChannelSpec("altitude", "m", description="barometric altitude"),
+    )
+
+
 class IMUTelemetry(Telemetry):
     """Accelerometer + gyroscope (+ optional magnetometer) in one frame."""
 
@@ -814,6 +837,8 @@ __all__ = [
     "Telemetry",
     "JointTelemetry",
     "IMUTelemetry",
+    "GNSSTelemetry",
+    "BarometerTelemetry",
     "FTSensorTelemetry",
     "MagnetometerTelemetry",
     "MocapTelemetry",
