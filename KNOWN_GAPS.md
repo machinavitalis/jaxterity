@@ -98,6 +98,25 @@ Each entry has the same shape:
   (`zoo.calibrated("x500")` raises). There is no body drag, battery, motor idle
   speed, ground contact geometry or sensor placement.
 
+### Multirotor flight control
+
+- **Area**: `jaxterity/flight/`
+- **Status**: partial
+- **What works**: the position, velocity, attitude, rate and allocation cascade
+  on a quadrotor in simulation, to a constant position and heading.
+- **What it is not**: flown or checked against a vehicle, or PX4's controller.
+  It reads the true state (no estimator, no sensor noise or delay in the loop),
+  has no mission, mode, take-off or landing logic, no trajectory generator or
+  velocity and acceleration feed-forward, and no ground. Its default gains are
+  tuned on the nominal X500, not taken from PX4 and not tuned on hardware. The
+  allocator gives up yaw first but has no airmode and feeds no saturation back
+  to the integrators. After a vertical step the last 1 % closes slowly, on the
+  velocity integrator; a sudden 3 m/s wind at hover moves the altitude by about
+  5 mm. Gains, rates and bounds are not checked for stability.
+- **Workaround**: for another airframe, build an `Airframe` and retune; for
+  estimated rather than true state, put an estimator block between the body and
+  the loops.
+
 ### System-identification recipes
 
 - **Area**: `jaxterity/sysid/` recipe layer

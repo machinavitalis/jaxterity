@@ -15,6 +15,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   (`actuators.rotor_drag_wrench`, `rotor_generalized_force`),
   `hover_rotor_speeds`, `rotor_drive`; nominal values from PX4's Gazebo model
   (BSD-3-Clause), uncalibrated.
+- **A cascaded flight controller for quadrotors** (`jaxterity.flight`):
+  `PositionController`, `VelocityController`, `AttitudeController`,
+  `RateController`, `ControlAllocator` and `RotorForce` at 50, 50, 250 and
+  1000 Hz by default; `quadrotor_diagram(x500_airframe(), ...)` closes them on
+  the X500 with full state feedback. MCP tool `flight_x500_response`.
 - **An excitation with as many samples runs the observer another compiled**:
   the observers of `calibrate.active_identify`, `validate_excitation` and
   `excitation_identifiability` take the excitation's initial state and sample

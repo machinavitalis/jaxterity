@@ -203,6 +203,41 @@ sol = solve_whole_body(model, q, qd, tasks, contacts=stance_contacts)
 tau = sol.tau
 ```
 
+### Flying a quadrotor
+
+```python
+import jaxonomy
+from jaxterity.flight import quadrotor_diagram, x500_airframe
+
+diagram, blocks = quadrotor_diagram(
+    x500_airframe(), position_setpoint=[1.0, 0.0, 0.0], yaw_setpoint=0.5,
+    wind=[2.0, 0.0, 0.0],                 # world frame, m/s
+)
+result = jaxonomy.simulate(
+    diagram, diagram.create_context(), (0.0, 5.0),
+    options=jaxonomy.SimulatorOptions(
+        math_backend="jax", ode_solver_method="rk4",
+        max_minor_step_size=1e-3, save_time_series=True,
+    ),
+    recorded_signals={"q": blocks.body.output_ports[0]},
+)
+q = result.outputs["q"]                   # [x, y, z, qw, qx, qy, qz] over time
+```
+
+- Loops: `PositionController` → `VelocityController` → `AttitudeController` →
+  `RateController` → `ControlAllocator`, then `RotorDrive`, `RotorForce` and the
+  robot. Rates are `LoopRates` (50, 50, 250, 1000 Hz); gains and bounds are each
+  block's arguments, passed as `position=`, `velocity=`, `attitude=`, `rate=`
+  dicts, and are dynamic parameters (`jax.jacfwd` goes through them).
+- Change a setpoint, the wind or a disturbance force between runs through the
+  matching block's `value` parameter; one diagram serves many flights.
+- Conventions: world z up, body x forward and z along thrust, quaternion
+  `(w, x, y, z)`. The X500's README converts to PX4's NED/FRD.
+- Another quadrotor is an `Airframe` (single floating body at its centre of
+  mass, `Rotors`, mass, principal inertia, lag, drag). Retune the gains.
+- Full state feedback on a nominal model: no estimator, no ground, not checked
+  against flight (see `KNOWN_GAPS.md`).
+
 ### Layered code-as-policies API
 
 ```python
@@ -678,6 +713,9 @@ and referenced by id (ADR-008), so artifacts are not re-passed per call:
   attestation handle and per-constraint margins with their band; an
   identification also carries its transport (`loopback-simulated` vs a real
   replay), so a simulated answer cannot read as a measurement.
+- **Flight** — `flight_x500_response(position_m, yaw_deg, duration_s,
+  wind_mps, force_n)`: the nominal X500 flown from a hover to a setpoint;
+  settling time, overshoot, errors and saturation.
 - `ping` — health check.
 
 ## Pitfalls & idioms (from consumer sessions)

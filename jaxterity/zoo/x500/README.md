@@ -32,6 +32,17 @@ dstate = f(state, speeds, jnp.array([3.0, 0.0, 0.0]))  # in a 3 m/s wind
 - **Wind:** the velocity of the air in world axes, m/s, zero when omitted. It
   enters through the rotor drag only.
 
+## Flying it
+
+```python
+from jaxterity.flight import quadrotor_diagram, x500_airframe
+
+diagram, blocks = quadrotor_diagram(x500_airframe(), position_setpoint=[1, 0, 0])
+```
+
+closes the cascade of `jaxterity.flight` around this entry, with full state
+feedback.
+
 ## Rotors
 
 Numbered and turning as PX4's "Quadrotor x"
@@ -112,6 +123,9 @@ applied as well.
 
 ## Status
 
+- ✅ Flown in simulation by the cascaded controller of `jaxterity.flight`
+  (`test/flight/test_flight.py`): position steps, hover, a constant side force,
+  large yaw turns.
 - ✅ Imports (`from_mjcf` + reconstructed floating base), simulates via
   `to_diagram()`. Free-fall and hover goldens committed (`golden_freefall.npz`,
   `golden_hover.npz`); `test/zoo/test_x500.py` checks the inertials against the

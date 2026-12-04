@@ -252,6 +252,9 @@ Top-level package layout (under `jaxterity/`):
 - `sysid/` — System identification recipes. Each recipe is a function
   `(telemetry, robot, hints) -> calibrated_robot`. Recipes are tested
   end-to-end against the reference robot zoo telemetry.
+- `flight/` — Multirotor flight control: the cascade from position to rotor
+  speeds, one block per loop at its own rate (ADR-022), over the rotor layer of
+  `actuators/`.
 - `wbc/` — Whole-body control. `QPController`, task DSL, contact scheduler,
   centroidal dynamics. Built on OSQP-JAX or an equivalent JAX-native QP
   solver.

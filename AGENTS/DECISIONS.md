@@ -976,6 +976,38 @@ that one mapping. Drag linear in the air velocity is a term of its own
 
 ---
 
+## ADR-022 — Flight control is its own package, one block per loop
+
+**Status:** Accepted
+
+### Context
+
+A multirotor is flown by a cascade whose loops run at different rates: position
+and velocity slowly, attitude faster, body rate fastest. None of it fits the
+whole-body controller, which is a QP over contacts, or the actuator library,
+which models hardware.
+
+### Decision
+
+`jaxterity.flight` holds the control laws as pure functions (`laws`), one
+`LeafSystem` per loop (`blocks`) and an assembly (`quadrotor_diagram`). A loop's
+output is a sample-and-hold port at its own period, computed from that instant's
+inputs and the block's state before the instant's update, so the cascade
+composes with no added step of delay, which a test checks against the same laws
+stepped by hand. Integrators are the blocks' discrete state, gains their dynamic
+parameters. The attitude loop works on quaternions with tilt ahead of yaw; the
+allocator gives up yaw first. The controller reads the true state: an estimator
+would be a block between the body and the loops.
+
+### Consequences
+
+- Rates and gains change without touching the laws; gradients in them and in
+  the vehicle's parameters go through the whole closed loop in forward mode.
+- The laws assume world z up and rotors pushing along body +z; the rotor layer
+  itself assumes neither.
+
+---
+
 ## Open questions (not yet decided)
 
 These are explicitly tracked as undecided. Do not default them.
