@@ -331,6 +331,7 @@ fitters are exercised against synthetic traces only (see `KNOWN_GAPS.md`
 | A low-ratio BLDC leg joint | `QuasiDirectDrive` | N²-reflected inertia, the speed-collapsing torque envelope |
 | An open-loop stepper | `Stepper` | Holding/detent torque, speed droop; `pull_out_margin` is the number to plan against |
 | A pneumatic cylinder | `PneumaticCylinder` | Valve conductance, critical ratio, dead volumes |
+| A multirotor motor whose ESC reports rpm | `RotorDrive` | Spin-up and spin-down time constants, top speed (`RotorSpeedTelemetry`; rotor geometry and `k_f`/`k_m` live in `Rotors`) |
 | A current reading you are turning into torque | `CurrentSense` | Gain, offset, bandwidth, quantization — before they become a wrong `K_t` |
 | A servo reporting whole-degree temperatures | `TemperatureSensor` | Offset, sensor lag, step — and `quantization_floor` says what a fit *cannot* resolve |
 | A bus between controller and joint | `BusChannel` | Latency, jitter, drop rate (`phase_lag_deg`: 5 ms at 10 Hz is 18° a fit will call damping) |

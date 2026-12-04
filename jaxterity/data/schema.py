@@ -344,6 +344,33 @@ class TorqueStepTelemetry(Telemetry):
     )
 
 
+class RotorSpeedTelemetry(Telemetry):
+    """One rotor's commanded and measured shaft speed.
+
+    What identifies a motor and speed controller's lag and top speed: the speed
+    asked for and the speed the shaft turned at (an ESC's rpm report converted
+    to rad/s, or a tachometer), on one clock.
+
+    Fields
+    ------
+    actuator_name : str
+        Identifier of the single rotor the trace belongs to (provenance).
+    command : numpy.ndarray, shape ``(n,)``, units rad/s
+        Commanded shaft speed.
+    speed : numpy.ndarray, shape ``(n,)``, units rad/s
+        Measured shaft speed.
+    """
+
+    actuator_name: str
+    command: np.ndarray
+    speed: np.ndarray
+
+    CHANNELS: ClassVar[tuple[ChannelSpec, ...]] = (
+        ChannelSpec("command", "rad/s", description="commanded shaft speed"),
+        ChannelSpec("speed", "rad/s", description="measured shaft speed"),
+    )
+
+
 class PneumaticTelemetry(Telemetry):
     """Double-acting pneumatic cylinder telemetry.
 
@@ -806,4 +833,5 @@ __all__ = [
     "BusLatencyTelemetry",
     "ThermalTelemetry",
     "BusVoltageTelemetry",
+    "RotorSpeedTelemetry",
 ]

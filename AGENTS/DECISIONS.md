@@ -941,6 +941,39 @@ the boundary rule (CONTEXT.md) says upstream them into Jaxonomy.
   raise `condition_number_threshold`; a *genuinely* singular model still fails,
   in index reduction.
 
+## ADR-021 — Rotors are a frame-agnostic layer in `actuators/`
+
+**Status:** Accepted
+
+### Context
+
+A multirotor needs the map from rotor speeds to body wrench, its inverse for
+control allocation, and the lag of a motor and its speed controller. The
+Crazyflie entry drives its body with a lumped thrust-and-moment wrench, and
+airframes, controllers and a propulsion model all need the same map between
+them.
+
+### Decision
+
+The layer is `jaxterity.actuators.rotor`: pure functions over a `Rotors` pytree
+whose hub positions, spins, thrust directions and coefficients are data, with no
+body-axis convention built in. The interface between propulsion and airframe is
+the shaft speed of each rotor in rad/s. Allocation returns its saturation with
+its result and never clips silently. The speed lag is also a causal block,
+`RotorDrive` (ADR-020). The wrench reaches a floating-base body as a
+generalized force (ADR-018), not as MuJoCo actuators, so it stays a function of
+the state that JAX differentiates in either mode.
+
+### Consequences
+
+- A new airframe is data (a `Rotors`), not a new dynamics module.
+- A propulsion model connects at the rotor-speed boundary without touching the
+  airframe or the controller.
+- Aerodynamics beyond the square law (inflow, flapping, ground effect) have no
+  place in this layer yet; drag is a separate, named term.
+
+---
+
 ## Open questions (not yet decided)
 
 These are explicitly tracked as undecided. Do not default them.

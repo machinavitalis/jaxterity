@@ -100,6 +100,12 @@ The self-check is claimed **in simulation only** (C-108). An on-silicon run with
 a recorded video is intentionally absent from this table and tracked as an open
 gap in [`KNOWN_GAPS.md`](KNOWN_GAPS.md), not claimed here.
 
+### Multirotors
+
+| ID | Claim (as written) | Where it appears | Evidence file | Status |
+|---|---|---|---|---|
+| C-145 | **Rotor speeds map to the body wrench and back** (`actuators.Rotors`, `rotor_wrench`, `allocate`): thrust `k_f·ω²` and reaction torque `k_m·ω²` per rotor, in any body frame; a wrench made by speeds inside the bounds is reproduced to 1e-9, a demand outside them is clipped and flagged rotor by rotor, the maps `vmap` over 1,000 parameter draws, and their reverse-mode gradients in `k_f`, `k_m` and arm length match finite differences. `RotorDrive` lags each rotor with separate up and down time constants and flags a clipped command | `CHANGELOG.md`, `README.md`, `SKILL.md` | `test/actuators/test_rotor.py` | green |
+
 ### Backfill
 
 These pre-existing capabilities are claimed on shippable surfaces and have

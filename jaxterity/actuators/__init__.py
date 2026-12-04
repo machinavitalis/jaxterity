@@ -17,6 +17,9 @@ realistic motor (WPILib SysId model).
 The library is organized by what a block *is*, because that is also what its
 calibration recipe is:
 
+- **Rotors** — :class:`Rotors` with :func:`rotor_wrench`, :func:`allocate`
+  and :class:`RotorDrive`: what a multirotor's shaft speeds do to the body,
+  the inverse of that map with its saturation reported, and the speed lag.
 - **Motors** — :class:`DCMotorWithFriction`, :class:`BLDC`, :class:`Servo`,
   :class:`QuasiDirectDrive` (the humanoid/quadruped case: a low-ratio stage
   behind a big-gap motor), :class:`Stepper` (open-loop, with the pull-out
@@ -49,6 +52,19 @@ from .harmonic_drive import HarmonicDrive
 from .lead_screw import LeadScrew, is_backdrivable, screw_efficiency, screw_force
 from .pneumatic import PneumaticCylinder, chamber_pressure_rate, orifice_flow
 from .qdd import QuasiDirectDrive, qdd_torque_envelope
+from .rotor import (
+    Allocation,
+    RotorDrive,
+    Rotors,
+    allocate,
+    allocation_matrix,
+    quad_x,
+    rotor_speed_derivative,
+    rotor_speed_step,
+    rotor_thrust_torque,
+    rotor_wrench,
+    thrust_moment_matrix,
+)
 from .series_elastic import SeriesElasticActuator
 from .servo import Servo
 from .stepper import Stepper, pull_out_margin, stepper_torque
@@ -86,4 +102,16 @@ __all__ = [
     "pull_out_margin",
     "qdd_torque_envelope",
     "stepper_torque",
+    # rotors
+    "Allocation",
+    "RotorDrive",
+    "Rotors",
+    "allocate",
+    "allocation_matrix",
+    "quad_x",
+    "rotor_speed_derivative",
+    "rotor_speed_step",
+    "rotor_thrust_torque",
+    "rotor_wrench",
+    "thrust_moment_matrix",
 ]

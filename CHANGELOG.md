@@ -6,6 +6,10 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 
 ## [Unreleased]
 
+- **A rotor layer for multirotors** (`jaxterity.actuators`): `Rotors` (hub
+  positions, spins, `k_f`, `k_m`, top speed; `quad_x` in PX4's motor order),
+  `rotor_wrench`, `allocate` with each saturated rotor reported, the lag
+  (`rotor_speed_step`) and its `RotorDrive` block with `RotorSpeedTelemetry`.
 - **An excitation with as many samples runs the observer another compiled**:
   the observers of `calibrate.active_identify`, `validate_excitation` and
   `excitation_identifiability` take the excitation's initial state and sample

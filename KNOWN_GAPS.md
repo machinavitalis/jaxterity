@@ -65,6 +65,22 @@ Each entry has the same shape:
   read each module's `sysid_protocol` before believing a fit — they state
   exactly which instrument the number depends on.
 
+### Multirotor rotor layer
+
+- **Area**: `jaxterity/actuators/rotor.py`
+- **Status**: partial
+- **What works**: the square-law wrench of any set of rotors, its allocation
+  for parallel rotors with saturation reported, and a first-order speed lag.
+- **What doesn't**: thrust does not depend on inflow (climb or forward speed),
+  and there is no ground effect, blade flapping or rotor H-force, no dependence
+  of the top speed on battery voltage, and no gyroscopic or spin-up torque of
+  the turning mass. `allocate` clips each rotor on its own, with no priority
+  between axes (no airmode); for more than four rotors it takes the
+  minimum-norm solution and does not search for another inside the bounds.
+  `RotorDrive.validate` has only been run on generated traces.
+- **Workaround**: limit the yaw demand before allocating when roll and pitch
+  must not give way; model other effects as forces beside the rotor wrench.
+
 ### System-identification recipes
 
 - **Area**: `jaxterity/sysid/` recipe layer
