@@ -31,6 +31,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   altitude; checked against Jaxonomy's compiled propulsion units
   (`physics.add_propulsion_network`). `zoo.x500.propulsion`, `battery`, and the
   MCP tool `flight_x500_hover_power`. `RotorForce` can take the air density.
+- **Wind for the quadrotor** (`flight.Wind`, `flight.Gust`): steady wind with
+  height shear, Dryden turbulence with the low-altitude parameters and an
+  optional discrete gust, from Jaxonomy's blocks; `quadrotor_system(wind=...)`
+  takes it and `QuadrotorSystem.context(key)` seeds it. `flight.enu_to_world`
+  is the one frame conversion.
 - **A GNSS receiver and a barometric altimeter** (`sensors.GNSS`,
   `sensors.Barometer`): sampled, with seeded white noise and random-walk bias;
   GNSS adds latency and dropout windows that hold the last fix and clear

@@ -260,6 +260,25 @@ result = jaxonomy.simulate(
 `hover_point` and `hover_endurance` give the hover current and endurance without
 simulating.
 
+Pass `wind=Wind(...)` for shear, Dryden turbulence and a gust (ground is world
+`z = 0`, so hover above it), and take each run's context from its key:
+
+```python
+import jax
+from jaxterity.flight import Gust, Wind
+
+system = quadrotor_system(
+    x500_airframe(), x500.propulsion(), x500.battery(),
+    position_setpoint=[0.0, 0.0, 10.0], q0=[0, 0, 10.0, 1, 0, 0, 0],
+    wind=Wind(speed=5.0, from_direction=0.8, gust=Gust(3.0, start_time=5.0)),
+)
+context = system.context(jax.random.PRNGKey(seed))
+```
+
+To `vmap` over keys, build the contexts first and stack them
+(`jax.tree.map(lambda *x: jnp.stack(x), *contexts)`); record inside `jit` with
+`ResultsMode.fixed_interval` and `postprocess=False`.
+
 ### Layered code-as-policies API
 
 ```python

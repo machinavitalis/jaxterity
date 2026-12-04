@@ -9,8 +9,9 @@ and :func:`quadrotor_diagram` closing them around an airframe such as
 :func:`x500_airframe`, with ideal rotors behind a first-order speed lag.
 
 :func:`quadrotor_system` is the electric aircraft: the same cascade with speed
-controllers, motors and propellers on one battery (:mod:`.propulsion`) and air
-whose density follows altitude (:mod:`.environment`).
+controllers, motors and propellers on one battery (:mod:`.propulsion`), air
+whose density follows altitude, and wind with shear, turbulence and gusts
+(:class:`Wind`, :mod:`.environment`).
 
 World z points up and the rotors push along body ``+z``. Everything is
 simulation on nominal values.
@@ -24,7 +25,14 @@ from .blocks import (
     RotorForce,
     VelocityController,
 )
-from .environment import AirData
+from .environment import (
+    AirData,
+    Gust,
+    Wind,
+    WindAtVehicle,
+    enu_to_world,
+    turbulence_parameters,
+)
 from .laws import (
     RateLaw,
     VelocityLaw,
@@ -97,6 +105,11 @@ __all__ = [
     "propeller_thrust",
     "propeller_torque",
     "AirData",
+    "Wind",
+    "Gust",
+    "WindAtVehicle",
+    "enu_to_world",
+    "turbulence_parameters",
     "quadrotor_system",
     "QuadrotorSystem",
 ]

@@ -6,8 +6,9 @@
 :func:`quadrotor_system` assembles the cascade of
 :func:`~jaxterity.flight.quadrotor_diagram` around the same airframe, with the
 ideal rotor lag replaced by speed controllers, motors and propellers on one
-battery (:mod:`jaxterity.flight.propulsion`) and with the air's density taken
-from the vehicle's altitude (:mod:`jaxterity.flight.environment`).
+battery (:mod:`jaxterity.flight.propulsion`), with the air's density taken from
+the vehicle's altitude and, if asked for, shear, turbulence and gusts
+(:mod:`jaxterity.flight.environment`).
 
 This is a simulation on nominal values. Nothing in it has been compared with a
 flight.
@@ -33,7 +34,7 @@ from jaxonomy.library import Adder, Constant, isa_density
 from ..errors import JaxterityError
 from ..robot.block import RobotBlock
 from .blocks import RotorForce
-from .environment import AirData
+from .environment import AirData, Wind, add_wind, seed_turbulence
 from .propulsion import (
     ElectricPropulsion,
     PackSpec,
@@ -63,7 +64,7 @@ class QuadrotorSystem:
     airframe: Airframe
     position_setpoint: Any
     yaw_setpoint: Any
-    wind: Any
+    wind: Any  #: its output port is the wind at the vehicle, world, m/s
     disturbance: Any
     position: Any
     velocity: Any
@@ -75,10 +76,31 @@ class QuadrotorSystem:
     air: AirData
     force: RotorForce
     body: RobotBlock
+    turbulence: Any = None  #: DrydenTurbulence, with a Wind that has it
+    gust: Any = None  #: DiscreteGust, with a Wind that has one
 
-    def context(self):
-        """A context at the initial condition the system was built with."""
-        return self.diagram.create_context()
+    def context(self, key=None):
+        """A context at the initial condition the system was built with.
+
+        Args
+        ----
+        key : jax.random.PRNGKey or None
+            The run's key: every random source of the system takes its stream
+            from it. None is ``PRNGKey(0)``. Not traceable: to ``vmap`` over
+            runs, build one context per key and stack them.
+
+        Frame
+        -----
+        n/a.
+
+        Units
+        -----
+        n/a.
+        """
+        context = self.diagram.create_context()
+        if self.turbulence is not None:
+            context = seed_turbulence(context, self.turbulence, key)
+        return context
 
 
 def quadrotor_system(
@@ -131,8 +153,10 @@ def quadrotor_system(
         rest).
     soc0 : float
         Initial state of charge.
-    wind : array-like ``(3,)``
-        A constant velocity of the air, world, m/s.
+    wind : array-like ``(3,)`` or Wind
+        A constant velocity of the air, world, m/s, or a
+        :class:`~jaxterity.flight.Wind` setting (shear above the ground at
+        ``z = 0``, turbulence, gust).
     external_force : array-like ``(3,)``
         A constant force on the centre of mass, world, N.
     field_elevation : float
@@ -200,7 +224,7 @@ def quadrotor_system(
     force_in = jnp.concatenate([jnp.asarray(external_force, dtype=float), jnp.zeros(3)])
     position_source = constant(position_setpoint, "position_setpoint")
     yaw_source = constant(yaw_setpoint, "yaw_setpoint")
-    wind_source = constant(wind, "wind")
+    wind_source = None if isinstance(wind, Wind) else constant(wind, "wind")
     disturbance = constant(force_in, "disturbance")
     cascade = _add_cascade(builder, airframe, rates, position, velocity, attitude, rate)
     esc = builder.add(
@@ -245,6 +269,9 @@ def quadrotor_system(
     total = builder.add(Adder(2, name="total_force"))
     q, qd = body.output_ports
     density = air.output_ports[0]
+    turbulence = gust = None
+    if wind_source is None:
+        wind_source, turbulence, gust = add_wind(builder, wind, q)
 
     _wire_cascade(
         builder,
@@ -292,6 +319,8 @@ def quadrotor_system(
         air=air,
         force=force,
         body=body,
+        turbulence=turbulence,
+        gust=gust,
     )
 
 

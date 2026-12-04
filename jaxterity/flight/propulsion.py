@@ -52,6 +52,7 @@ from jaxonomy.framework.dependency_graph import DependencyTicket
 from jaxonomy.framework.leaf_system import LeafSystem
 
 from ..errors import JaxterityError
+from ._units import declare_units
 
 #: Air density of the standard atmosphere at sea level, kg/m³.
 SEA_LEVEL_DENSITY = 1.225
@@ -560,6 +561,23 @@ _PACK_FIELDS = (
     "polarisation_resistance",
     "polarisation_capacitance",
 )
+_UNIT_UNITS = {
+    "motor_resistance": "ohm",
+    "motor_constant": "V*s/rad",
+    "inertia": "kg*m^2",
+    "supply_resistance": "ohm",
+    "diameter": "m",
+    "thrust_coefficient": "1",
+    "torque_coefficient": "1",
+}
+_PACK_UNITS = {
+    "capacity": "A*h",
+    "soc_points": "1",
+    "voltage_points": "V",
+    "resistance": "ohm",
+    "polarisation_resistance": "ohm",
+    "polarisation_capacitance": "F",
+}
 
 
 class _Powered(LeafSystem):
@@ -671,6 +689,18 @@ class ElectricPropulsion(_Powered):
             ("motor_current", self._motor_current, jnp.zeros(n_units)),
         ):
             self.declare_output_port(calc, name=port, default_value=default)
+        declare_units(
+            self,
+            inputs={"duty": "1", "density": "kg/m^3"},
+            outputs={
+                "speeds": "rad/s",
+                "soc": "1",
+                "voltage": "V",
+                "current": "A",
+                "motor_current": "A",
+            },
+            parameters={**_UNIT_UNITS, **_PACK_UNITS},
+        )
 
     def _circuit(self, state, duty, params) -> Circuit:
         x = state.continuous_state
@@ -786,6 +816,12 @@ class SpeedController(_Powered):
             requires_inputs=False,
             prerequisites_of_calc=[DependencyTicket.xd],
             default_value=duty0,
+        )
+        declare_units(
+            self,
+            inputs={"speed_command": "rad/s", "speeds": "rad/s", "voltage": "V"},
+            outputs={"duty": "1"},
+            parameters={**_UNIT_UNITS, "gain": "s/rad"},
         )
 
     def _update(self, time, state, command, speeds, voltage, **params):

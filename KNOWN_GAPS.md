@@ -142,6 +142,21 @@ Each entry has the same shape:
   four units to the pack outside the circuit, through a half-millisecond lag.
 - **Workaround**: none needed for flight-loop studies at the stated fidelity.
 
+### Air and wind
+
+- **Area**: `jaxterity/flight/environment.py`
+- **Status**: partial
+- **What works**: density from altitude (standard atmosphere), shear,
+  Dryden turbulence and a discrete gust at the vehicle.
+- **What it is not**: a wind load on the airframe beyond rotor drag — there is
+  no body drag, no side force or moment from the airframe, and thrust does not
+  depend on inflow. The turbulence's scale lengths, intensities and airspeed are
+  taken once, at a nominal height and the steady wind speed there; they do not
+  follow the vehicle. Every rotor sees the same air. No terrain, thermals or
+  measured wind. Turbulence is seeded through `QuadrotorSystem.context(key)`, one
+  context per run, so the key itself cannot be traced or swept inside `jit`.
+- **Workaround**: build contexts for the keys up front and stack them to `vmap`.
+
 ### GNSS receiver and barometric altimeter
 
 - **Area**: `jaxterity/sensors/gnss.py`, `barometer.py`

@@ -82,7 +82,7 @@ differentiable end to end.
 - **Flight** — a multirotor cascade (position, velocity, attitude, body rate,
   allocation), each loop a block at its own rate, flying the X500 in simulation
   with full state feedback, with ideal rotors or through motors, propellers and
-  a battery.
+  a battery, in wind with shear, turbulence and gusts.
 - **Zoo** — ready-to-run reference robots (cartpole, SO-100/SO-101 arm,
   Crazyflie, X500-class quadrotor driven by its rotor speeds, Unitree G1) with
   import + dynamics goldens.
