@@ -20,6 +20,10 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   `RateController`, `ControlAllocator` and `RotorForce` at 50, 50, 250 and
   1000 Hz by default; `quadrotor_diagram(x500_airframe(), ...)` closes them on
   the X500 with full state feedback. MCP tool `flight_x500_response`.
+- **The Crazyflie can be driven by its four rotor speeds**
+  (`zoo.crazyflie.rotor_dynamics`, `rotors`, `hover_rotor_speeds`), with
+  thrust, torque and horizontal-drag coefficients from gym-pybullet-drones
+  (MIT), in PX4's motor order.
 - **An excitation with as many samples runs the observer another compiled**:
   the observers of `calibrate.active_identify`, `validate_excitation` and
   `excitation_identifiability` take the excitation's initial state and sample

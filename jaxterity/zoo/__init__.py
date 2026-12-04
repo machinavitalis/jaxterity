@@ -9,11 +9,12 @@ Currently registered: **Cartpole**, **SO-100/SO-101**, the **Unitree G1**
 (``nq == nv``); the G1 also offers a floating-base topology
 (``load(floating_base=True)``) and the quadrotors are floating-base only (a free
 body — ``nq == 7``, ``nv == 6``). The Crazyflie takes a body thrust+moment
-wrench (``crazyflie.thrust_dynamics``); the X500 takes four rotor speeds
+wrench (``crazyflie.thrust_dynamics``) or four rotor speeds
+(``crazyflie.rotor_dynamics``); the X500 takes rotor speeds
 (``x500.rotor_dynamics``) and is flown by the cascade of
 :mod:`jaxterity.flight`. Follow-on work: legged contact / locomotion for the
-G1, four-rotor control allocation and a hover/trajectory controller for the
-Crazyflie (see ``AGENTS/LIBRARIES.md``).
+G1, and a motor lag and tuned controller for the Crazyflie (see
+``AGENTS/LIBRARIES.md``).
 
 Each entry is a subpackage exposing ``load() -> Robot`` (built from a vendored,
 license-checked URDF/MJCF) plus a free-fall golden trajectory and a README. The

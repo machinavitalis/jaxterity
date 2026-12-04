@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 
 from jaxterity import zoo
+from jaxterity.actuators import rotor_wrench
 from jaxterity.robot import JointType
 
 pytest.importorskip("mujoco")
@@ -107,3 +108,70 @@ def test_hover_holds_altitude_in_closed_loop():
     z = float(state[2])
     assert abs(z - 0.1) < 1e-3, z
     assert abs(float(jnp.linalg.norm(state[3:7])) - 1.0) < 1e-6
+
+
+# --- four rotors ------------------------------------------------------------
+# gym-pybullet-drones' ``cf2x.urdf`` and ``BaseAviary``: coefficients per RPM²,
+# propellers 0..3 front-right, rear-right, rear-left, front-left.
+
+_KF_RPM, _KM_RPM = 3.16e-10, 7.94e-12
+_PROPS = np.array([[0.028, -0.028], [-0.028, -0.028], [-0.028, 0.028], [0.028, 0.028]])
+#: This entry's index (PX4's motor order) of each source propeller.
+_OURS_OF_PROP = [0, 3, 1, 2]
+
+
+def test_rotor_wrench_is_the_source_models_for_the_same_rpm():
+    rpm = np.array([14000.0, 15500.0, 13000.0, 16000.0])  # source's prop order
+    thrust, torque = _KF_RPM * rpm**2, _KM_RPM * rpm**2
+    want = np.array(
+        [
+            0.0,
+            0.0,
+            thrust.sum(),
+            np.sum(_PROPS[:, 1] * thrust),
+            -np.sum(_PROPS[:, 0] * thrust),
+            -torque[0] + torque[1] - torque[2] + torque[3],
+        ]
+    )
+    speeds = np.zeros(4)
+    speeds[_OURS_OF_PROP] = rpm * 2.0 * np.pi / 60.0
+    got = rotor_wrench(zoo.crazyflie.rotors(), jnp.asarray(speeds))
+    np.testing.assert_allclose(np.asarray(got), want, rtol=1e-12, atol=1e-15)
+
+
+def test_rotor_numbering_and_top_speed():
+    rotors = zoo.crazyflie.rotors()
+    assert rotors.spin == (1, 1, -1, -1)
+    np.testing.assert_allclose(
+        np.asarray(rotors.position)[_OURS_OF_PROP, :2], _PROPS, atol=1e-15
+    )
+    # The source's top speed: a thrust-to-weight ratio of 2.25 at g = 9.8.
+    top = float(rotors.max_speed)
+    assert 4 * float(rotors.k_f) * top**2 == pytest.approx(2.25 * 0.027 * 9.8)
+
+
+def test_hover_rotor_speeds_cancel_gravity():
+    f = zoo.crazyflie.rotor_dynamics()
+    speeds = zoo.crazyflie.hover_rotor_speeds()
+    assert float(speeds.max()) < zoo.crazyflie.MAX_SPEED
+    np.testing.assert_allclose(np.asarray(f(_LEVEL, speeds)[7:13]), 0.0, atol=1e-9)
+
+
+def test_rotor_path_matches_the_wrench_path_and_wind_drags():
+    state = _LEVEL.at[7:13].set(jnp.array([1.0, -0.5, 0.2, 0.3, -0.2, 0.4]))
+    speeds = jnp.array([1400.0, 1600.0, 1500.0, 1550.0])
+    wrench = rotor_wrench(zoo.crazyflie.rotors(), speeds)[2:]
+    np.testing.assert_allclose(
+        np.asarray(zoo.crazyflie.rotor_dynamics(drag_coefficient=0.0)(state, speeds)),
+        np.asarray(zoo.crazyflie.thrust_dynamics()(state, wrench)),
+        atol=1e-9,
+    )
+    f = zoo.crazyflie.rotor_dynamics()
+    hover = zoo.crazyflie.hover_rotor_speeds()
+    wind = jnp.array([2.0, 0.0, 0.0])
+    accel = np.asarray(f(_LEVEL, hover, wind)[7:13])
+    # Source: horizontal drag = c · (sum of rotor speeds) · air speed.
+    c = zoo.crazyflie.DRAG_COEFFICIENT
+    assert c == 9.1785e-7
+    assert accel[0] == pytest.approx(c * float(hover.sum()) * 2.0 / 0.027, rel=1e-9)
+    np.testing.assert_allclose(accel[1:], 0.0, atol=1e-9)

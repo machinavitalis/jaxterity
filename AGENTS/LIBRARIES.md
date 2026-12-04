@@ -76,6 +76,7 @@ compatible with MIT redistribution with attribution.
 | **Unitree G1** | `g1.xml` (zoo, mesh-free reduction) + vendored `LICENSE` | google-deepmind/mujoco_menagerie `unitree_g1` ← unitreerobotics/unitree_ros `g1_29dof_rev_1_0.xml` | **BSD-3-Clause** (© Unitree Robotics) |
 | **Crazyflie 2.0** | `cf2.xml` (zoo, mesh-free reduction) + vendored `LICENSE` | google-deepmind/mujoco_menagerie `bitcraze_crazyflie_2` | **MIT** (© 2024 whoenig) |
 | **X500-class quadrotor** | `x500.xml` (zoo, mesh-free reduction to one rigid body) + vendored `LICENSE`; motor-model numbers in `zoo/x500/__init__.py` | PX4/PX4-gazebo-models `models/x500_base` + `models/x500`, commit `a15af9628536914ff7201c992fce5e3cb5d70db9` | **BSD-3-Clause** (© 2022 PX4 Autopilot for Drones) |
+| **Crazyflie 2.0 rotor values** | thrust, torque, drag coefficients, hub places and top-speed rule as numbers in `zoo/crazyflie/__init__.py` (no file copied) | utiasDSL/gym-pybullet-drones `assets/cf2x.urdf` + `envs/BaseAviary.py`, commit `781e4340fd1a83d643ae8f874b9ec0172d0a99d3` | **MIT** (© 2020 Jacopo Panerati) |
 | **G1 / Crazyflie — render meshes** | `examples/assets/{unitree_g1_mjcf,crazyflie_mjcf}/` full-mesh models + `LICENSE` (**tutorial visualization only**) | google-deepmind/mujoco_menagerie (same upstreams) | **BSD-3-Clause** / **MIT** |
 
 The G1 is the first biped and the Crazyflie the first flyer to
@@ -107,9 +108,10 @@ reconstructed in code because the importers don't yet round-trip free joints
 (`from_urdf`/`from_mjcf` weld them; export only today). The Crazyflie's rotors
 enter as a **body thrust+moment wrench** mapped to the free base's generalized
 force (`crazyflie.thrust_dynamics`), mirroring the upstream lumped actuator
-model. What remains follow-on is the rest of each *full* demo — foot–ground
-contact and locomotion control for the G1; four-rotor control allocation and a
-hover/trajectory controller for the Crazyflie (geometry is stripped in both).
+model, or as four rotor speeds (`crazyflie.rotor_dynamics`) with the values
+recorded above. What remains follow-on is the rest of each *full* demo —
+foot–ground contact and locomotion control for the G1; a motor lag and a tuned
+controller for the Crazyflie (geometry is stripped in both).
 The X500 uses the same floating base, driven by its rotor speeds.
 
 ## Action items

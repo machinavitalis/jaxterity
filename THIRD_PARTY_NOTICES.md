@@ -34,6 +34,7 @@ tutorial render assets under `examples/assets/`, is in `AGENTS/LIBRARIES.md`.
 | `jaxterity/zoo/unitree_g1` | google-deepmind/mujoco_menagerie (Unitree Robotics) | BSD-3-Clause |
 | `jaxterity/zoo/crazyflie` | google-deepmind/mujoco_menagerie (whoenig) | MIT |
 | `jaxterity/zoo/x500` | PX4/PX4-gazebo-models | BSD-3-Clause, © 2022 PX4 Autopilot for Drones |
+| `jaxterity/zoo/crazyflie` (rotor values only) | utiasDSL/gym-pybullet-drones | MIT, © 2020 Jacopo Panerati |
 
 ## Provenance
 

@@ -97,6 +97,9 @@ Each entry has the same shape:
   thrust to check the rest against. It is uncalibrated
   (`zoo.calibrated("x500")` raises). There is no body drag, battery, motor idle
   speed, ground contact geometry or sensor placement.
+- **The Crazyflie's rotor values** are likewise a source model's, not measured
+  here, with no motor lag and no drag along the thrust axis; no controller is
+  tuned for it.
 
 ### Multirotor flight control
 

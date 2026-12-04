@@ -23,6 +23,25 @@ dstate = f(state, u)                   # vertical accel ≈ 0 (hover equilibrium
   `control_to_generalized_force` maps it to the free base's generalized force:
   the thrust is rotated into the world frame by the current attitude, the
   moments are already body-frame (the free joint's rotational coordinate).
+- **Rotor speeds:** the same body driven by its four shaft speeds in rad/s,
+  `rotor_dynamics()` giving `f(state, rotor_speeds, wind)` and
+  `hover_rotor_speeds()` (about 1516 rad/s each). Rotors are indexed in PX4's
+  "Quadrotor x" order, which is Bitcraze's motors M1, M3, M4, M2:
+
+  | index | place | motor | spin from above | hub x, y (m) |
+  |---|---|---|---|---|
+  | 0 | front right | M1 | counter-clockwise | 0.028, −0.028 |
+  | 1 | rear left | M3 | counter-clockwise | −0.028, 0.028 |
+  | 2 | front left | M4 | clockwise | 0.028, 0.028 |
+  | 3 | rear right | M2 | clockwise | −0.028, −0.028 |
+
+  `k_f` 2.88e-8 N·s²/rad², `k_m` 7.24e-10 N·m·s²/rad², top speed 2273 rad/s,
+  horizontal drag 9.1785e-7 N per (rad/s) per (m/s), from `cf2x.urdf` and
+  `BaseAviary` of
+  [`utiasDSL/gym-pybullet-drones`](https://github.com/utiasDSL/gym-pybullet-drones/tree/781e4340fd1a83d643ae8f874b9ec0172d0a99d3/gym_pybullet_drones)
+  (MIT, © 2020 Jacopo Panerati), whose file credits Förster's 2015 ETH Zurich
+  identification of the vehicle. The mass and inertia stay the menagerie
+  model's, whose inertia differs from that file's.
 - **Source:** [`google-deepmind/mujoco_menagerie`](https://github.com/google-deepmind/mujoco_menagerie)
   — `bitcraze_crazyflie_2/cf2.xml`.
 - **License:** MIT (© 2024 whoenig). The upstream `LICENSE` is vendored
@@ -40,7 +59,11 @@ dstate = f(state, u)                   # vertical accel ≈ 0 (hover equilibrium
   closed-loop hover holds altitude to <1 mm, and the dynamics jit/vmap.
 - ⏳ **Uncalibrated.** No `calibrated.json` yet — `zoo.calibrated("crazyflie")`
   raises until a sysid recipe is run against real telemetry and committed.
-- ⏳ **No four-rotor allocation / controller.** The body-wrench model is the
-  flight-dynamics core; mapping individual rotor speeds → wrench (needs per-rotor
-  thrust/drag coefficients) and a hover/trajectory NMPC are follow-on work, as
-  is the STM32H7 deployment lane via Jaxility.
+- ✅ Four rotor speeds → wrench with the coefficients above, checked in
+  `test/zoo/test_crazyflie.py` against the source's own thrust and torque
+  formulae; `jaxterity.actuators.allocate` inverts it.
+- ⏳ **Nominal rotor values, no motor lag.** The coefficients are the source's,
+  not measured here; drag along the thrust axis is not modelled.
+- ⏳ **No controller tuned for it.** The cascade of `jaxterity.flight` has been
+  tuned and tested on the X500 only; a hover/trajectory NMPC is follow-on work,
+  as is the STM32H7 deployment lane via Jaxility.
