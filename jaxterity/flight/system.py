@@ -35,6 +35,7 @@ from ..errors import JaxterityError
 from ..robot.block import RobotBlock
 from .blocks import RotorForce
 from .environment import AirData, Wind, add_wind, seed_turbulence
+from .navigation import SensorSettings, add_navigation, seed_sensors
 from .propulsion import (
     ElectricPropulsion,
     PackSpec,
@@ -78,6 +79,7 @@ class QuadrotorSystem:
     body: RobotBlock
     turbulence: Any = None  #: DrydenTurbulence, with a Wind that has it
     gust: Any = None  #: DiscreteGust, with a Wind that has one
+    navigation: Any = None  #: NavigationBlocks, with SensorSettings
 
     def context(self, key=None):
         """A context at the initial condition the system was built with.
@@ -100,6 +102,8 @@ class QuadrotorSystem:
         context = self.diagram.create_context()
         if self.turbulence is not None:
             context = seed_turbulence(context, self.turbulence, key)
+        if self.navigation is not None:
+            context = seed_sensors(context, self.navigation, key)
         return context
 
 
@@ -116,6 +120,7 @@ def quadrotor_system(
     wind=(0.0, 0.0, 0.0),
     external_force=(0.0, 0.0, 0.0),
     field_elevation: float = 0.0,
+    sensors: SensorSettings | None = None,
     rates: LoopRates = LoopRates(),
     position: dict | None = None,
     velocity: dict | None = None,
@@ -161,6 +166,9 @@ def quadrotor_system(
         A constant force on the centre of mass, world, N.
     field_elevation : float
         Height of the world origin above mean sea level, m.
+    sensors : SensorSettings or None
+        Fly on what these sensors measure, through an estimator
+        (:mod:`jaxterity.flight.navigation`). None flies on the true state.
     rates : LoopRates
         Rates of the cascade's loops.
     position, velocity, attitude, rate, speed_controller : dict or None
@@ -269,17 +277,32 @@ def quadrotor_system(
     total = builder.add(Adder(2, name="total_force"))
     q, qd = body.output_ports
     density = air.output_ports[0]
+    navigation = None
+    if sensors is not None:
+        navigation = add_navigation(
+            builder,
+            sensors,
+            q=q,
+            qd=qd,
+            force=total.output_ports[0],
+            mass=airframe.mass,
+            q0=q0,
+            qd0=qd0,
+        )
     turbulence = gust = None
     if wind_source is None:
         wind_source, turbulence, gust = add_wind(builder, wind, q)
 
+    seen_q, seen_qd = (
+        (q, qd) if navigation is None else (navigation.estimate.output_ports)
+    )
     _wire_cascade(
         builder,
         cascade,
         position_setpoint=position_source.output_ports[0],
         yaw_setpoint=yaw_source.output_ports[0],
-        q=q,
-        qd=qd,
+        q=seen_q,
+        qd=seen_qd,
     )
     for source, destination in (
         (cascade.allocator.output_ports[0], esc.input_ports[0]),
@@ -321,6 +344,7 @@ def quadrotor_system(
         body=body,
         turbulence=turbulence,
         gust=gust,
+        navigation=navigation,
     )
 
 

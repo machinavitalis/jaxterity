@@ -14,7 +14,8 @@ with each ``n`` a fresh standard normal. The reading holds between samples.
 
 **Seeding.** The noise of sample ``k`` comes from ``key``, the block's name and
 ``k``, so the same key gives the same output and the draws do not depend on how
-the solver stepped. Pass the run's key, e.g. ``jax.random.PRNGKey(seed)``.
+the solver stepped. Pass the run's key, e.g. ``jax.random.PRNGKey(seed)``. The
+stream is the dynamic parameter ``noise_key``.
 
 Frame
 -----
@@ -38,7 +39,14 @@ from ..data.schema import BarometerTelemetry, ValidationReport
 from ..parameter import ParameterSpec
 from ..sysid.protocol import SysidProtocol
 from ._base import Sensor
-from ._noise import block_key, check_sample_period, check_scatter, difference_scatter
+from ._noise import (
+    block_key,
+    check_sample_period,
+    check_scatter,
+    difference_scatter,
+    key_data,
+    key_from_data,
+)
 
 _SYSID_PROTOCOL = SysidProtocol(
     name="barometer-static",
@@ -75,7 +83,8 @@ class Barometer(Sensor):
     bias_walk : float
         Random-walk density of the bias, m/√s. Default zero.
     key : jax.Array or None
-        PRNG key of the run. Default ``jax.random.PRNGKey(0)``. Static.
+        PRNG key of the run. Default ``jax.random.PRNGKey(0)``. Sets the
+        dynamic parameter ``noise_key``.
     name : str
         Block name; it also separates this block's noise from its neighbours'.
 
@@ -113,7 +122,8 @@ class Barometer(Sensor):
     ):
         super().__init__(name=name)
         self._dt = check_sample_period("Barometer", dt)
-        self._key = block_key(key, name)
+        data, self._key_impl = key_data(block_key(key, name))
+        self.declare_dynamic_parameter("noise_key", data)
         for parameter, value in (
             ("noise_std", noise_std),
             ("bias", bias),
@@ -156,7 +166,8 @@ class Barometer(Sensor):
 
     def _update(self, time, state, *inputs, **params):
         step = jnp.round(time / self._dt).astype(jnp.int32)
-        walk_key, noise_key = jax.random.split(jax.random.fold_in(self._key, step))
+        stream = key_from_data(params["noise_key"], self._key_impl)
+        walk_key, noise_key = jax.random.split(jax.random.fold_in(stream, step))
         bias = jnp.where(
             state.discrete_state[2] == 0,
             params["bias"],

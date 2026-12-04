@@ -353,3 +353,19 @@ def test_sensors_declare_their_parameters():
         "bias",
         "bias_walk",
     )
+
+
+@pytest.mark.parametrize("impl", ["threefry2x32", "rbg"])
+@pytest.mark.parametrize("sensor", [GNSS, Barometer])
+def test_a_typed_key_is_taken(sensor, impl):
+    def readings(key):
+        noise = {"noise_std_position" if sensor is GNSS else "noise_std": 1.0}
+        block = sensor(key=key, **noise)
+        port = "position_reading" if sensor is GNSS else "altitude_reading"
+        return _run([block], 1.0)[1][f"{block.name}.{port}"]
+
+    typed = readings(jax.random.key(3, impl=impl))
+    np.testing.assert_array_equal(typed, readings(jax.random.key(3, impl=impl)))
+    assert not np.array_equal(typed, readings(jax.random.key(4, impl=impl)))
+    if impl == "threefry2x32":  # the stream of the raw key of the same seed
+        np.testing.assert_array_equal(typed, readings(jax.random.PRNGKey(3)))

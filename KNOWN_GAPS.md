@@ -157,6 +157,24 @@ Each entry has the same shape:
   context per run, so the key itself cannot be traced or swept inside `jit`.
 - **Workaround**: build contexts for the keys up front and stack them to `vmap`.
 
+### Navigation estimator
+
+- **Area**: `jaxterity/flight/navigation.py`
+- **Status**: partial
+- **What works**: the controllers fly on an extended Kalman filter of
+  position, velocity, attitude, gyro and accelerometer bias and barometer bias,
+  from seeded sensor readings, through GNSS dropouts.
+- **What it is not**: any autopilot's estimator, or checked against one or a
+  flight. GNSS latency is not compensated and there is no GNSS position bias
+  state; magnetometer bias or a wrong field goes straight into the heading;
+  there is no IMU misalignment, scale error, lever arm or vibration; no
+  innovation gating or fault detection; the quaternion is filtered additively
+  and renormalised; the filter starts from the true initial position, velocity
+  and attitude, as a vehicle aligned at rest. The sensor errors are
+  illustrative values, not any part's.
+- **Workaround**: set `SensorSettings` from the parts' data sheets and check
+  the filter's three-sigma band on your own flights.
+
 ### GNSS receiver and barometric altimeter
 
 - **Area**: `jaxterity/sensors/gnss.py`, `barometer.py`

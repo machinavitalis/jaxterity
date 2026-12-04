@@ -279,6 +279,23 @@ To `vmap` over keys, build the contexts first and stack them
 (`jax.tree.map(lambda *x: jnp.stack(x), *contexts)`); record inside `jit` with
 `ResultsMode.fixed_interval` and `postprocess=False`.
 
+Pass `sensors=SensorSettings(...)` to fly on what the IMU, magnetometer, GNSS
+and barometer measure, through a Kalman filter. The estimate and its covariance
+are `system.navigation.estimator.output_ports[0]` and `[1]`; the true state
+stays on `system.body` for scoring. Every sensor's noise comes from the
+context's key:
+
+```python
+from jaxterity.flight import SensorSettings
+
+system = quadrotor_system(
+    x500_airframe(), x500.propulsion(), x500.battery(),
+    position_setpoint=[0.0, 0.0, 10.0], q0=[0, 0, 10.0, 1, 0, 0, 0],
+    sensors=SensorSettings(gnss_dropouts=[(10.0, 15.0)]),
+)
+context = system.context(jax.random.PRNGKey(seed))
+```
+
 ### Layered code-as-policies API
 
 ```python

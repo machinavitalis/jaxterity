@@ -44,6 +44,11 @@ from .laws import (
     velocity_law,
     velocity_setpoint,
 )
+from .navigation import (
+    NavigationBlocks,
+    SampledNoise,
+    SensorSettings,
+)
 from .propulsion import (
     Circuit,
     ElectricPropulsion,
@@ -110,6 +115,9 @@ __all__ = [
     "WindAtVehicle",
     "enu_to_world",
     "turbulence_parameters",
+    "SensorSettings",
+    "SampledNoise",
+    "NavigationBlocks",
     "quadrotor_system",
     "QuadrotorSystem",
 ]

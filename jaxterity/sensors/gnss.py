@@ -21,7 +21,9 @@ fix and ``valid`` is 0; because of the delay, the gap reaches the output
 
 **Seeding.** The noise of sample ``k`` comes from ``key``, the block's name and
 ``k``, so the same key gives the same output and the draws do not depend on how
-the solver stepped. Pass the run's key, e.g. ``jax.random.PRNGKey(seed)``.
+the solver stepped. Pass the run's key, e.g. ``jax.random.PRNGKey(seed)``. The
+stream is the dynamic parameter ``noise_key``, so contexts can differ in it
+without rebuilding the diagram.
 
 Unlike :class:`~jaxterity.sensors.imu.IMU`, whose forward model is noise-free,
 this block adds its noise: a receiver's samples, delay and outages are what a
@@ -50,7 +52,14 @@ from ..errors import CalibrationError
 from ..parameter import ParameterSpec
 from ..sysid.protocol import SysidProtocol
 from ._base import Sensor
-from ._noise import block_key, check_sample_period, check_scatter, difference_scatter
+from ._noise import (
+    block_key,
+    check_sample_period,
+    check_scatter,
+    difference_scatter,
+    key_data,
+    key_from_data,
+)
 
 _SYSID_PROTOCOL = SysidProtocol(
     name="gnss-static",
@@ -99,7 +108,8 @@ class GNSS(Sensor):
     dropouts : sequence of (start, end)
         Windows of simulated time, s, whose fixes are lost. Static.
     key : jax.Array or None
-        PRNG key of the run. Default ``jax.random.PRNGKey(0)``. Static.
+        PRNG key of the run. Default ``jax.random.PRNGKey(0)``. Sets the
+        dynamic parameter ``noise_key``.
     name : str
         Block name; it also separates this block's noise from its neighbours'.
 
@@ -164,7 +174,8 @@ class GNSS(Sensor):
             ],
             dtype=np.int64,
         ).reshape(-1, 2)
-        self._key = block_key(key, name)
+        data, self._key_impl = key_data(block_key(key, name))
+        self.declare_dynamic_parameter("noise_key", data)
 
         self.declare_dynamic_parameter("noise_std_position", _three(noise_std_position))
         self.declare_dynamic_parameter("noise_std_velocity", _three(noise_std_velocity))
@@ -237,7 +248,10 @@ class GNSS(Sensor):
 
         step = jnp.round(time / self._dt).astype(jnp.int32)
         walk_key, position_key, velocity_key = jax.random.split(
-            jax.random.fold_in(self._key, step), 3
+            jax.random.fold_in(
+                key_from_data(params["noise_key"], self._key_impl), step
+            ),
+            3,
         )
         bias = jnp.where(
             taken == 0,

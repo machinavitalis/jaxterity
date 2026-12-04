@@ -34,6 +34,22 @@ def block_key(key, name: str):
     return jax.random.fold_in(base, zlib.crc32(name.encode()) & 0x7FFFFFFF)
 
 
+def key_data(key):
+    """A key as the numbers a block parameter can hold, and how to read them.
+
+    A raw ``uint32`` key is its own data. A typed key (``jax.random.key``) is
+    split into its data and the name of its implementation.
+    """
+    if jax.numpy.issubdtype(key.dtype, jax.dtypes.prng_key):
+        return jax.random.key_data(key), jax.random.key_impl(key)
+    return key, None
+
+
+def key_from_data(data, impl):
+    """The key :func:`key_data` split."""
+    return data if impl is None else jax.random.wrap_key_data(data, impl=impl)
+
+
 def check_sample_period(kind: str, dt: float) -> float:
     """Return ``dt`` as a float, refusing a period that is not positive."""
     if not dt > 0:

@@ -36,6 +36,12 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   optional discrete gust, from Jaxonomy's blocks; `quadrotor_system(wind=...)`
   takes it and `QuadrotorSystem.context(key)` seeds it. `flight.enu_to_world`
   is the one frame conversion.
+- **Flying on sensors and an estimator** (`quadrotor_system(sensors=
+  flight.SensorSettings())`): the IMU, magnetometer, GNSS and barometer read
+  the true state with seeded noise (`flight.SampledNoise`) and Jaxonomy's
+  extended Kalman filter gives the controllers position, velocity, attitude and
+  body rate, through GNSS dropouts. `GNSS` and `Barometer` take their noise
+  stream as the dynamic parameter `noise_key`, so runs can differ per context.
 - **A GNSS receiver and a barometric altimeter** (`sensors.GNSS`,
   `sensors.Barometer`): sampled, with seeded white noise and random-walk bias;
   GNSS adds latency and dropout windows that hold the last fix and clear
