@@ -476,7 +476,9 @@ def allocate(rotors: Rotors, thrust, moment) -> Allocation:
     True
     """
     matrix = thrust_moment_matrix(rotors)
-    wrench = jnp.concatenate([jnp.reshape(jnp.asarray(thrust), (1,)), moment])
+    wrench = jnp.concatenate(
+        [jnp.reshape(jnp.asarray(thrust), (1,)), jnp.asarray(moment)]
+    )
     if rotors.n_rotors == 4:
         demand = jnp.linalg.solve(matrix, wrench)
     else:

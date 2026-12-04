@@ -208,6 +208,15 @@ def test_saturation_is_reported(thrust, moment, flags):
     )
 
 
+def test_allocate_takes_plain_numbers():
+    rotors = _quad()
+    moment = [0.1, -0.2, 0.02]
+    np.testing.assert_array_equal(
+        allocate(rotors, 20.0, moment).speeds,
+        allocate(rotors, jnp.asarray(20.0), jnp.asarray(moment)).speeds,
+    )
+
+
 def test_a_hover_allocation_is_not_saturated():
     out = allocate(_quad(), 20.0, jnp.zeros(3))
     assert not bool(out.saturated)
