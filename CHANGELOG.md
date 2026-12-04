@@ -10,6 +10,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   positions, spins, `k_f`, `k_m`, top speed; `quad_x` in PX4's motor order),
   `rotor_wrench`, `allocate` with each saturated rotor reported, the lag
   (`rotor_speed_step`) and its `RotorDrive` block with `RotorSpeedTelemetry`.
+- **An X500-class quadrotor in the zoo** (`zoo.load("x500")`): `rotor_dynamics`
+  gives `f(state, rotor_speeds, wind)` with the new rotor drag
+  (`actuators.rotor_drag_wrench`, `rotor_generalized_force`),
+  `hover_rotor_speeds`, `rotor_drive`; nominal values from PX4's Gazebo model
+  (BSD-3-Clause), uncalibrated.
 - **An excitation with as many samples runs the observer another compiled**:
   the observers of `calibrate.active_identify`, `validate_excitation` and
   `excitation_identifiability` take the excitation's initial state and sample

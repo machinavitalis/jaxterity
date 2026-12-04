@@ -75,6 +75,7 @@ compatible with MIT redistribution with attribution.
 | **SO-100 / SO-101** | `so101.urdf` (zoo) + `so101_new_calib.xml` + `assets/*.stl` (tutorial render only) | TheRobotStudio/SO-ARM100 | **Apache-2.0** |
 | **Unitree G1** | `g1.xml` (zoo, mesh-free reduction) + vendored `LICENSE` | google-deepmind/mujoco_menagerie `unitree_g1` ← unitreerobotics/unitree_ros `g1_29dof_rev_1_0.xml` | **BSD-3-Clause** (© Unitree Robotics) |
 | **Crazyflie 2.0** | `cf2.xml` (zoo, mesh-free reduction) + vendored `LICENSE` | google-deepmind/mujoco_menagerie `bitcraze_crazyflie_2` | **MIT** (© 2024 whoenig) |
+| **X500-class quadrotor** | `x500.xml` (zoo, mesh-free reduction to one rigid body) + vendored `LICENSE`; motor-model numbers in `zoo/x500/__init__.py` | PX4/PX4-gazebo-models `models/x500_base` + `models/x500`, commit `a15af9628536914ff7201c992fce5e3cb5d70db9` | **BSD-3-Clause** (© 2022 PX4 Autopilot for Drones) |
 | **G1 / Crazyflie — render meshes** | `examples/assets/{unitree_g1_mjcf,crazyflie_mjcf}/` full-mesh models + `LICENSE` (**tutorial visualization only**) | google-deepmind/mujoco_menagerie (same upstreams) | **BSD-3-Clause** / **MIT** |
 
 The G1 is the first biped and the Crazyflie the first flyer to
@@ -94,7 +95,14 @@ invisible at GIF resolution); each directory carries its upstream `LICENSE` and 
 `README.md` recording the provenance + modifications. This mirrors the SO-101
 render assets already vendored under `examples/assets/so101_mjcf/`.
 
-Both use the floating base (ADR-018, a `FLOATING` joint → MuJoCo `<freejoint>`),
+The X500 entry composes the source's airframe and rotor links into one rigid
+body about their centre of mass and takes its rotor model's numbers (thrust and
+torque coefficients, top speed, time constants, drag coefficient) from the same
+files; its README records both and what is left out. The rotor-drag law is the
+one of Gazebo's multicopter motor model (gazebosim/gz-sim, Apache-2.0),
+implemented independently: no source is copied.
+
+Both the G1 and the Crazyflie use the floating base (ADR-018, a `FLOATING` joint → MuJoCo `<freejoint>`),
 reconstructed in code because the importers don't yet round-trip free joints
 (`from_urdf`/`from_mjcf` weld them; export only today). The Crazyflie's rotors
 enter as a **body thrust+moment wrench** mapped to the free base's generalized
@@ -102,6 +110,7 @@ force (`crazyflie.thrust_dynamics`), mirroring the upstream lumped actuator
 model. What remains follow-on is the rest of each *full* demo — foot–ground
 contact and locomotion control for the G1; four-rotor control allocation and a
 hover/trajectory controller for the Crazyflie (geometry is stripped in both).
+The X500 uses the same floating base, driven by its rotor speeds.
 
 ## Action items
 

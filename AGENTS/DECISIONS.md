@@ -962,7 +962,9 @@ the shaft speed of each rotor in rad/s. Allocation returns its saturation with
 its result and never clips silently. The speed lag is also a causal block,
 `RotorDrive` (ADR-020). The wrench reaches a floating-base body as a
 generalized force (ADR-018), not as MuJoCo actuators, so it stays a function of
-the state that JAX differentiates in either mode.
+the state that JAX differentiates in either mode: `rotor_generalized_force` is
+that one mapping. Drag linear in the air velocity is a term of its own
+(`rotor_drag_wrench`), through which the wind enters.
 
 ### Consequences
 

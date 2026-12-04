@@ -296,6 +296,7 @@ match:
 |-----------------------------|--------------------------------------------|
 | `jaxterity.zoo.cartpole`    | Learning the workflow; minimum viable demo |
 | `jaxterity.zoo.crazyflie`   | Quadrotor / aerial; floating-base body + thrust-wrench model (`thrust_dynamics`), NMPC, STM32-class chip |
+| `jaxterity.zoo.x500`        | 2 kg PX4-class quadrotor (Holybro X500 V2 class) driven by four rotor speeds: `rotor_dynamics()` is `f(state, rotor_speeds, wind)`, `hover_rotor_speeds()`, `rotors()`, `rotor_drive()`; nominal values, uncalibrated; PX4 frame conversion in its README |
 | `jaxterity.zoo.so100`       | 6-DoF manipulator, LeRobot ecosystem       |
 | `jaxterity.zoo.unitree_g1` | Bipedal humanoid (29-DoF); `load(floating_base=True)` for a free base, WBC, Cortex-A class chip |
 

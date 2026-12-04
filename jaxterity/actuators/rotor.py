@@ -21,13 +21,18 @@ magnitude, never negative)::
     F   = Σ T_i a_i
     M   = Σ r_i × (T_i a_i) − Σ s_i Q_i a_i
 
+Rotor drag (:func:`rotor_drag_wrench`) is the linear term of a spinning disc
+moving across the air: with ``v_i`` the hub's velocity relative to the air and
+``v⊥_i`` its part across ``a_i``, ``D_i = −c · ω_i · v⊥_i`` at the hub.
+
 Nothing here assumes which way the body axes point. With z up (forward, left,
 up), ``a_i = +z`` and ``s_i = +1`` is counter-clockwise seen from above; with z
 down (forward, right, down), ``a_i = −z`` and the same rotor keeps ``s_i = +1``.
 
 Not modelled: inflow (thrust falling with climb speed), ground effect, blade
-flapping, the dependence of the top speed on battery voltage, and the gyroscopic
-and spin-up torques of the rotating mass.
+flapping, the rolling moment of a disc in side flow, the dependence of the top
+speed on battery voltage, and the gyroscopic and spin-up torques of the rotating
+mass.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ import numpy as np
 from ..data.schema import RotorSpeedTelemetry, ValidationReport
 from ..errors import JaxterityError
 from ..parameter import ParameterSpec
+from ..robot._rotation import quat_to_matrix
 from ..sysid.protocol import SysidProtocol
 from ._base import Actuator
 
@@ -262,6 +268,95 @@ def rotor_wrench(rotors: Rotors, speeds: jax.Array) -> jax.Array:
     reaction = (jnp.asarray(rotors.spin) * torque)[:, None] * rotors.axis
     moment = jnp.sum(jnp.cross(rotors.position, force) - reaction, axis=0)
     return jnp.concatenate([jnp.sum(force, axis=0), moment])
+
+
+def rotor_drag_wrench(
+    rotors: Rotors, speeds, coefficient, air_velocity, *, body_rate=None
+) -> jax.Array:
+    """The body wrench of the rotors' drag, linear in the air velocity.
+
+    Each hub pushes back with ``−c · ω_i · v⊥_i``, where ``v⊥_i`` is the part of
+    the hub's velocity relative to the air that lies across the rotor's thrust
+    axis. This is the rotor-drag term of Gazebo's multicopter motor model.
+
+    Args
+    ----
+    rotors : Rotors
+        Geometry (the coefficients ``k_f`` and ``k_m`` are not used).
+    speeds : Array, shape ``(n_rotors,)``
+        Shaft speeds, rad/s.
+    coefficient : float or Array ``(n_rotors,)``
+        ``c``, N per (rad/s) per (m/s).
+    air_velocity : Array, shape ``(3,)``
+        Velocity of the point the hub positions are measured from, relative to
+        the air, in body axes, m/s: ``Rᵀ (v_world − wind_world)``.
+    body_rate : Array, shape ``(3,)``, optional
+        Body angular velocity in body axes, rad/s (default zero); it adds
+        ``ω × r_i`` to each hub's velocity.
+
+    Returns
+    -------
+    Array, shape ``(6,)``
+        ``[Fx, Fy, Fz, Mx, My, Mz]`` in body axes, N and N·m.
+
+    Examples
+    --------
+    >>> rotors = quad_x(arm_length=0.25, k_f=8.5e-6, k_m=1.4e-7, max_speed=1000.0)
+    >>> wind_on_the_nose = jnp.array([5.0, 0.0, 0.0])
+    >>> drag = rotor_drag_wrench(rotors, jnp.full(4, 500.0), 8e-5, wind_on_the_nose)
+    >>> round(float(drag[0]), 3)
+    -0.8
+    """
+    speeds = jnp.asarray(speeds)
+    rate = jnp.zeros(3) if body_rate is None else jnp.asarray(body_rate)
+    hub = jnp.asarray(air_velocity) + jnp.cross(rate, rotors.position)
+    across = hub - jnp.sum(hub * rotors.axis, axis=1, keepdims=True) * rotors.axis
+    force = -(jnp.asarray(coefficient) * jnp.abs(speeds))[:, None] * across
+    moment = jnp.sum(jnp.cross(rotors.position, force), axis=0)
+    return jnp.concatenate([jnp.sum(force, axis=0), moment])
+
+
+def rotor_generalized_force(
+    rotors: Rotors, speeds, q, qd, *, wind=None, drag_coefficient=0.0
+) -> jax.Array:
+    """The rotors' thrust, torque and drag as a floating base's generalized force.
+
+    For a robot whose first joint is :class:`~jaxterity.robot.JointType.FLOATING`
+    (ADR-018), with the hub positions measured from the body's origin, which must
+    then be its centre of mass.
+
+    Args
+    ----
+    rotors : Rotors
+        Geometry and coefficients, in the body's axes.
+    speeds : Array, shape ``(n_rotors,)``
+        Shaft speeds, rad/s.
+    q : Array, shape ``(7,)``
+        Position (m) and body-to-world quaternion ``(w, x, y, z)``.
+    qd : Array, shape ``(6,)``
+        World-frame velocity (m/s) and body-frame angular velocity (rad/s).
+    wind : Array, shape ``(3,)``, optional
+        Velocity of the air in world axes, m/s (default still air).
+    drag_coefficient : float or Array ``(n_rotors,)``
+        Rotor-drag coefficient (see :func:`rotor_drag_wrench`). Default 0.
+
+    Returns
+    -------
+    Array, shape ``(6,)``
+        World-frame force (N) then body-frame moment (N·m), as MuJoCo's free
+        joint takes them in ``qfrc_applied``.
+    """
+    q, qd = jnp.asarray(q), jnp.asarray(qd)
+    wind = jnp.zeros(3) if wind is None else jnp.asarray(wind)
+    rotation = quat_to_matrix(q[3:7])
+    wrench = rotor_wrench(rotors, speeds) + rotor_drag_wrench(
+        rotors,
+        speeds,
+        drag_coefficient,
+        rotation.T @ (qd[:3] - wind),
+        body_rate=qd[3:6],
+    )
+    return jnp.concatenate([rotation @ wrench[:3], wrench[3:]])
 
 
 def allocation_matrix(rotors: Rotors) -> jax.Array:
@@ -584,6 +679,8 @@ __all__ = [
     "quad_x",
     "rotor_thrust_torque",
     "rotor_wrench",
+    "rotor_drag_wrench",
+    "rotor_generalized_force",
     "allocation_matrix",
     "thrust_moment_matrix",
     "Allocation",

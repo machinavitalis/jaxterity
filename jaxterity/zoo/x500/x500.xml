@@ -1,0 +1,20 @@
+<!--
+  X500-class quadrotor (Holybro X500 V2 class), mesh-free reduction for the
+  Jaxterity zoo. Derived from PX4/PX4-gazebo-models models/x500_base and
+  models/x500 at commit a15af9628536914ff7201c992fce5e3cb5d70db9.
+  Upstream (c) 2022 PX4 Autopilot for Drones, BSD-3-Clause; see LICENSE here.
+  Reduction: the airframe link and the four rotor links composed into one rigid
+  body whose origin is their common centre of mass (1.869 mm above the airframe
+  link's origin). Rotor links enter at their azimuth-averaged inertia; meshes,
+  collisions, joints, sensors and the motor plugins are removed (the motor model
+  is in __init__.py). The floating base is reconstructed in code (ADR-018).
+-->
+<mujoco model="x500">
+  <option integrator="RK4" />
+  <compiler inertiafromgeom="false" />
+  <worldbody>
+    <body name="x500" pos="0 0 0">
+      <inertial pos="0 0 0" mass="2.0643076923076924" diaginertia="0.0238909430827317 0.0238909430827317 0.043999953714003955" />
+    </body>
+  </worldbody>
+</mujoco>

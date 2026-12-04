@@ -21,7 +21,21 @@ All runtime dependencies are under permissive, MIT-compatible licenses
 | pydantic | MIT |
 | blake3 (python binding) | Apache-2.0 / MIT |
 
+## Bundled model data
+
+The reference-robot zoo bundles upstream robot models, most of them reduced.
+Each keeps its upstream license; the full table, with upstream paths and the
+tutorial render assets under `examples/assets/`, is in `AGENTS/LIBRARIES.md`.
+
+| Bundled in | Upstream | License |
+|---|---|---|
+| `jaxterity/zoo/cartpole` | bulletphysics/bullet3 | zlib |
+| `jaxterity/zoo/so100` | TheRobotStudio/SO-ARM100 | Apache-2.0 |
+| `jaxterity/zoo/unitree_g1` | google-deepmind/mujoco_menagerie (Unitree Robotics) | BSD-3-Clause |
+| `jaxterity/zoo/crazyflie` | google-deepmind/mujoco_menagerie (whoenig) | MIT |
+| `jaxterity/zoo/x500` | PX4/PX4-gazebo-models | BSD-3-Clause, © 2022 PX4 Autopilot for Drones |
+
 ## Provenance
 
-Jaxterity is original work that builds on **Jaxonomy** (MIT). It is not derived
-from any other codebase.
+Jaxterity is original work that builds on **Jaxonomy** (MIT). Apart from the
+bundled model and render data, it is not derived from any other codebase.

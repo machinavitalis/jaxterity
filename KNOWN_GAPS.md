@@ -70,16 +70,33 @@ Each entry has the same shape:
 - **Area**: `jaxterity/actuators/rotor.py`
 - **Status**: partial
 - **What works**: the square-law wrench of any set of rotors, its allocation
-  for parallel rotors with saturation reported, and a first-order speed lag.
+  for parallel rotors with saturation reported, a first-order speed lag, and a
+  drag at each hub linear in the air velocity across the disc.
 - **What doesn't**: thrust does not depend on inflow (climb or forward speed),
-  and there is no ground effect, blade flapping or rotor H-force, no dependence
-  of the top speed on battery voltage, and no gyroscopic or spin-up torque of
-  the turning mass. `allocate` clips each rotor on its own, with no priority
+  and there is no ground effect, blade flapping or rolling moment of a disc in
+  side flow, no dependence of the top speed on battery voltage, and no
+  gyroscopic or spin-up torque of the turning mass. No recipe fits the drag
+  coefficient. `allocate` clips each rotor on its own, with no priority
   between axes (no airmode); for more than four rotors it takes the
   minimum-norm solution and does not search for another inside the bounds.
   `RotorDrive.validate` has only been run on generated traces.
 - **Workaround**: limit the yaw demand before allocating when roll and pitch
   must not give way; model other effects as forces beside the rotor wrench.
+
+### X500-class quadrotor
+
+- **Area**: `jaxterity/zoo/x500/`
+- **Status**: partial
+- **What works**: a floating rigid body driven by four rotor speeds, with rotor
+  drag in a given wind, for use in simulation.
+- **What it is not**: a model of a particular vehicle. Its mass, inertia, arm,
+  rotor coefficients, time constants and drag are the nominal values of PX4's
+  Gazebo model; none was measured, none fitted to a flight, and no simulated
+  trajectory was compared with a flown one. The Holybro kit sheet gives a
+  wheelbase (500 mm against the model's 492 mm) and no weight, inertia or
+  thrust to check the rest against. It is uncalibrated
+  (`zoo.calibrated("x500")` raises). There is no body drag, battery, motor idle
+  speed, ground contact geometry or sensor placement.
 
 ### System-identification recipes
 

@@ -17,9 +17,11 @@ realistic motor (WPILib SysId model).
 The library is organized by what a block *is*, because that is also what its
 calibration recipe is:
 
-- **Rotors** — :class:`Rotors` with :func:`rotor_wrench`, :func:`allocate`
-  and :class:`RotorDrive`: what a multirotor's shaft speeds do to the body,
-  the inverse of that map with its saturation reported, and the speed lag.
+- **Rotors** — :class:`Rotors` with :func:`rotor_wrench`,
+  :func:`rotor_drag_wrench`, :func:`allocate` and :class:`RotorDrive`: what a
+  multirotor's shaft speeds do to the body (and, on a floating base,
+  :func:`rotor_generalized_force`), the inverse of the thrust map with its
+  saturation reported, and the speed lag.
 - **Motors** — :class:`DCMotorWithFriction`, :class:`BLDC`, :class:`Servo`,
   :class:`QuasiDirectDrive` (the humanoid/quadruped case: a low-ratio stage
   behind a big-gap motor), :class:`Stepper` (open-loop, with the pull-out
@@ -59,6 +61,8 @@ from .rotor import (
     allocate,
     allocation_matrix,
     quad_x,
+    rotor_drag_wrench,
+    rotor_generalized_force,
     rotor_speed_derivative,
     rotor_speed_step,
     rotor_thrust_torque,
@@ -109,6 +113,8 @@ __all__ = [
     "allocate",
     "allocation_matrix",
     "quad_x",
+    "rotor_drag_wrench",
+    "rotor_generalized_force",
     "rotor_speed_derivative",
     "rotor_speed_step",
     "rotor_thrust_torque",

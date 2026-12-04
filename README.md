@@ -80,7 +80,8 @@ differentiable end to end.
   co-processor, a safety monitor (thermal / bus-voltage / torque limits), and
   pre-flight policy checks.
 - **Zoo** — ready-to-run reference robots (cartpole, SO-100/SO-101 arm,
-  Crazyflie, Unitree G1) with import + dynamics goldens.
+  Crazyflie, X500-class quadrotor driven by its rotor speeds, Unitree G1) with
+  import + dynamics goldens.
 
 ## Where it sits
 

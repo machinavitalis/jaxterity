@@ -47,6 +47,13 @@ _SCENARIOS = {
         "qd0": [0.0] * 6,
         "t": 0.3,
     },
+    # X500: floating-base 2 kg quadrotor. Released level with its rotors stopped
+    # and a body rate, so the golden also sees the inertia tensor.
+    "x500": {
+        "q0": [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        "qd0": [0.0, 0.0, 0.0, 0.5, -0.3, 1.0],
+        "t": 0.3,
+    },
 }
 
 _OPTS = SimulatorOptions(

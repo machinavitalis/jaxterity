@@ -123,3 +123,20 @@ def test_a_capture_plan_does_not_import_the_engine(tmp_path):
     assert out["after_import"] == [] and out["after_plan"] == []
     assert out["entries"] > 0
     assert out["dtype"] == "float64"
+
+
+def test_loading_an_airframe_does_not_import_the_engine(tmp_path):
+    """Loading the X500 and reading its hover speeds needs no rotor block, so no
+    engine: the rotor layer is imported by the functions that simulate."""
+    pytest.importorskip("mujoco")
+    out = _fresh(
+        "import json, sys\n"
+        "from jaxterity import zoo\n"
+        "robot = zoo.load('x500')\n"
+        "speeds = zoo.x500.hover_rotor_speeds()\n"
+        "eng = sorted(m for m in sys.modules if m.startswith('jaxonomy'))\n"
+        "print(json.dumps({'engine': eng, 'dtype': str(speeds.dtype),"
+        " 'links': len(robot.links)}))",
+        tmp_path,
+    )
+    assert out == {"engine": [], "dtype": "float64", "links": 1}

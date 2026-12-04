@@ -105,6 +105,7 @@ gap in [`KNOWN_GAPS.md`](KNOWN_GAPS.md), not claimed here.
 | ID | Claim (as written) | Where it appears | Evidence file | Status |
 |---|---|---|---|---|
 | C-145 | **Rotor speeds map to the body wrench and back** (`actuators.Rotors`, `rotor_wrench`, `allocate`): thrust `k_f·ω²` and reaction torque `k_m·ω²` per rotor, in any body frame; a wrench made by speeds inside the bounds is reproduced to 1e-9, a demand outside them is clipped and flagged rotor by rotor, the maps `vmap` over 1,000 parameter draws, and their reverse-mode gradients in `k_f`, `k_m` and arm length match finite differences. `RotorDrive` lags each rotor with separate up and down time constants and flags a clipped command | `CHANGELOG.md`, `README.md`, `SKILL.md` | `test/actuators/test_rotor.py` | green |
+| C-146 | **An X500-class quadrotor driven by its rotor speeds** (`zoo.x500`): one floating rigid body whose mass and inertia are the source model's five links composed; `rotor_dynamics` gives `f(state, rotor_speeds, wind)`, `jit`/`vmap`-safe; the hover speeds cancel gravity to 1e-9 m/s², stopped rotors are free fall, without airspeed it equals the lumped wrench of the same speeds, and wind acts through a drag linear in the air velocity (`actuators.rotor_drag_wrench`). Its numbers are the source simulation model's nominal values, not measured or fitted | `jaxterity/zoo/x500/README.md`, `README.md`, `SKILL.md`, `CHANGELOG.md` | `test/zoo/test_x500.py`, `test/zoo/test_zoo.py`, `test/actuators/test_rotor.py` | green |
 
 ### Backfill
 

@@ -26,6 +26,8 @@ from jaxterity.actuators import (
     allocate,
     allocation_matrix,
     quad_x,
+    rotor_drag_wrench,
+    rotor_generalized_force,
     rotor_speed_derivative,
     rotor_speed_step,
     rotor_thrust_torque,
@@ -34,12 +36,15 @@ from jaxterity.actuators import (
 )
 from jaxterity.data import RotorSpeedTelemetry
 from jaxterity.errors import JaxterityError
+from jaxterity.robot.mjcf import _quat_to_matrix
 from jaxterity.testing import tolerances as tol
 
 _ARM = 0.25
 _KF = 8.5e-6
 _KM = 1.4e-7
 _WMAX = 1000.0
+_CD = 8e-5
+_SPEEDS = jnp.array([400.0, 520.0, 610.0, 333.0])
 
 
 def _quad(**overrides) -> Rotors:
@@ -264,6 +269,99 @@ def test_reverse_mode_gradients_match_finite_differences(which):
         rtol=tol.gradient_rtol("float64"),
         atol=1e-6 * np.max(np.abs(numeric)),
     )
+
+
+# --- rotor drag ------------------------------------------------------------
+
+
+def test_drag_opposes_the_air_velocity_across_the_discs():
+    """Each hub pushes back with ``c·ω·v``, so hubs above the centre of mass also
+    pitch the body; the part of the velocity along the thrust axis gives none."""
+    rotors = _quad(height=0.06)
+    wrench = np.asarray(
+        rotor_drag_wrench(rotors, _SPEEDS, _CD, jnp.array([3.0, 0.0, 5.0]))
+    )
+    force = np.zeros((4, 3))
+    force[:, 0] = -_CD * np.asarray(_SPEEDS) * 3.0
+    np.testing.assert_allclose(wrench[:3], force.sum(axis=0), atol=1e-14)
+    moment = np.cross(np.asarray(rotors.position), force).sum(axis=0)
+    np.testing.assert_allclose(wrench[3:], moment, atol=1e-14)
+    assert wrench[4] == pytest.approx(0.06 * wrench[0], rel=1e-12) and wrench[4] < 0
+    axial = rotor_drag_wrench(rotors, _SPEEDS, _CD, jnp.array([0.0, 0.0, 5.0]))
+    np.testing.assert_allclose(np.asarray(axial), 0.0, atol=1e-15)
+
+
+def test_drag_damps_a_yaw_rate():
+    """Turning about the thrust axis moves every hub sideways: the moment opposes
+    the rate by ``c·rate·Σω·arm²``."""
+    wrench = rotor_drag_wrench(
+        _quad(), _SPEEDS, _CD, jnp.zeros(3), body_rate=jnp.array([0.0, 0.0, 2.0])
+    )
+    want = -_CD * 2.0 * float(jnp.sum(_SPEEDS)) * _ARM**2
+    assert float(wrench[5]) == pytest.approx(want, rel=1e-12)
+
+
+def test_drag_is_frame_agnostic():
+    flu = _quad(height=0.06)
+    flip = jnp.array([1.0, -1.0, -1.0])
+    frd = Rotors(
+        flu.position * flip,
+        flu.spin,
+        k_f=_KF,
+        k_m=_KM,
+        max_speed=_WMAX,
+        axis=(0.0, 0.0, -1.0),
+    )
+    v, w = jnp.array([2.0, -1.0, 0.5]), jnp.array([0.3, -0.4, 1.0])
+    out_flu = rotor_drag_wrench(flu, _SPEEDS, _CD, v, body_rate=w)
+    out_frd = rotor_drag_wrench(frd, _SPEEDS, _CD, v * flip, body_rate=w * flip)
+    np.testing.assert_allclose(
+        np.asarray(out_frd),
+        np.asarray(jnp.concatenate([flip, flip]) * out_flu),
+        atol=1e-14,
+    )
+
+
+def test_generalized_force_rotates_the_force_and_keeps_the_moment_in_the_body():
+    """For a floating base the force is world-frame and the moment body-frame; the
+    drag sees the velocity relative to the air, turned into body axes."""
+    rotors = _quad(height=0.06)
+    quat = np.array([0.8, 0.2, -0.4, 0.4])
+    quat /= np.linalg.norm(quat)
+    q = jnp.concatenate([jnp.array([1.0, 2.0, 3.0]), jnp.asarray(quat)])
+    v, rate = np.array([4.0, -2.0, 1.0]), np.array([0.5, 0.1, -0.7])
+    wind = np.array([1.0, 3.0, -0.5])
+    qd = jnp.concatenate([jnp.asarray(v), jnp.asarray(rate)])
+    rotation = _quat_to_matrix(quat)
+    body = rotor_wrench(rotors, _SPEEDS) + rotor_drag_wrench(
+        rotors,
+        _SPEEDS,
+        _CD,
+        jnp.asarray(rotation.T @ (v - wind)),
+        body_rate=jnp.asarray(rate),
+    )
+    got = rotor_generalized_force(
+        rotors, _SPEEDS, q, qd, wind=jnp.asarray(wind), drag_coefficient=_CD
+    )
+    np.testing.assert_allclose(
+        np.asarray(got[:3]), rotation @ np.asarray(body[:3]), atol=1e-12
+    )
+    np.testing.assert_allclose(np.asarray(got[3:]), np.asarray(body[3:]), atol=1e-14)
+    # No coefficient, no drag; moving with the air without turning, none either.
+    still = rotor_wrench(rotors, _SPEEDS)
+    want = np.concatenate([rotation @ np.asarray(still[:3]), np.asarray(still[3:])])
+    np.testing.assert_allclose(
+        np.asarray(rotor_generalized_force(rotors, _SPEEDS, q, qd)), want, atol=1e-12
+    )
+    with_air = rotor_generalized_force(
+        rotors,
+        _SPEEDS,
+        q,
+        jnp.concatenate([jnp.asarray(v), jnp.zeros(3)]),
+        wind=jnp.asarray(v),
+        drag_coefficient=_CD,
+    )
+    np.testing.assert_allclose(np.asarray(with_air), want, atol=1e-12)
 
 
 # --- the lag ---------------------------------------------------------------

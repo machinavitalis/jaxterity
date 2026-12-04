@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Jaxterity Authors
 
-"""Reference robot zoo — arms, a humanoid, and a quadrotor.
+"""Reference robot zoo — arms, a humanoid, and two quadrotors.
 
 Currently registered: **Cartpole**, **SO-100/SO-101**, the **Unitree G1**
-(29-DoF humanoid), and the **Crazyflie 2.0** (nano-quadrotor).
-The arms and the G1's default form are fixed-base (``nq == nv``); the G1 also
-offers a floating-base topology (``load(floating_base=True)``) and the Crazyflie
-is floating-base only (a free body — ``nq == 7``, ``nv == 6``), with a body
-thrust+moment wrench model (``crazyflie.thrust_dynamics``). Follow-on work:
-legged contact / locomotion for the G1, four-rotor control allocation and a
-hover/trajectory controller for the Crazyflie (see ``AGENTS/LIBRARIES.md``).
+(29-DoF humanoid), the **Crazyflie 2.0** (nano-quadrotor) and an **X500**-class
+2 kg quadrotor. The arms and the G1's default form are fixed-base
+(``nq == nv``); the G1 also offers a floating-base topology
+(``load(floating_base=True)``) and the quadrotors are floating-base only (a free
+body — ``nq == 7``, ``nv == 6``). The Crazyflie takes a body thrust+moment
+wrench (``crazyflie.thrust_dynamics``); the X500 takes four rotor speeds
+(``x500.rotor_dynamics``). Follow-on work: legged contact / locomotion for the
+G1, four-rotor control allocation and a hover/trajectory controller for the
+Crazyflie (see ``AGENTS/LIBRARIES.md``).
 
 Each entry is a subpackage exposing ``load() -> Robot`` (built from a vendored,
 license-checked URDF/MJCF) plus a free-fall golden trajectory and a README. The
@@ -34,7 +36,7 @@ import jax.numpy as jnp
 
 from ..errors import ZooError
 from ..robot import Robot
-from . import cartpole, crazyflie, so100, unitree_g1
+from . import cartpole, crazyflie, so100, unitree_g1, x500
 
 #: Registered zoo robots by name. New robots register here as their assets land.
 ROBOTS = {
@@ -42,6 +44,7 @@ ROBOTS = {
     "so100": so100,
     "unitree_g1": unitree_g1,
     "crazyflie": crazyflie,
+    "x500": x500,
 }
 
 
