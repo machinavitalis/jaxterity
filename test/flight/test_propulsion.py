@@ -29,11 +29,13 @@ from jaxterity.flight import (
     PropulsionSpec,
     hover_endurance,
     hover_point,
+    open_circuit_voltage,
     propeller_thrust,
     quadrotor_system,
     solve_circuit,
     x500_airframe,
 )
+from jaxterity.physics import add_propulsion_network
 from jaxterity.testing import tolerances as tol
 from jaxterity.testing.determinism import assert_deterministic
 from jaxterity.zoo import x500
@@ -318,6 +320,32 @@ def test_four_compiled_units_flying_match_the_averaged_block():
     )
     assert np.ptp(full_w) > 50.0  # the rotors were worked
     assert np.linalg.norm(full_q[-1, :3]) > 0.01  # and it moved
+
+
+def test_the_compiled_pack_reads_its_series_drop_from_the_start():
+    """At t = 0 the RC pair is relaxed, so the terminals read the open-circuit
+    voltage less the series drop of the current the pack starts with."""
+    pytest.importorskip("sympy")
+    pack, soc0, current0 = x500.battery(), 0.8, 20.0
+    builder = DiagramBuilder()
+    net = add_propulsion_network(
+        builder, x500.propulsion(), pack, soc0=soc0, current0=current0
+    )
+    duty = builder.add(library.Constant(jnp.zeros(_N)))
+    density = builder.add(library.Constant(1.225))
+    builder.connect(duty.output_ports[0], net.duty)
+    builder.connect(density.output_ports[0], net.density)
+    diagram = builder.build()
+    result = jaxonomy.simulate(
+        diagram,
+        diagram.create_context(),
+        (0.0, 1e-4),
+        options=_options(1e-4, stiff=True),
+        recorded_signals={"voltage": net.voltage},
+    )
+    drop = float(pack.resistance) * current0
+    want = float(open_circuit_voltage(pack, soc0)) - drop
+    assert float(result.outputs["voltage"][0]) == pytest.approx(want, abs=1e-6)
 
 
 # --- flying ---------------------------------------------------------------------

@@ -138,14 +138,11 @@ Each entry has the same shape:
   it; it is not a cell's measured collapse, and no BMS or speed controller was
   compared. With `network=True` the end is all or nothing at zero charge, and
   the units' motors are left braking, not open. `hover_point` takes no account
-  of the end: asked at zero charge it still gives a hover. Also with
-  `network=True`, the pack's terminal voltage, which the `voltage` port reads
-  and the units are supplied with, is high at first by about the
-  series-resistance drop (0.26 V at 20 A on the X500's pack), and the error
-  dies away with the RC pair's time constant; that flight is compared with the
-  averaged block in position and shaft speed only. The speed controller is a
-  feed-forward map and a proportional gain on the true shaft speed, not any
-  product's firmware. The allocator still bounds speed commands by the
+  of the end: asked at zero charge it still gives a hover. The `network=True`
+  flight is compared with the averaged block in position and shaft speed only,
+  not in pack voltage or current. The speed controller is a feed-forward map
+  and a proportional gain on the true shaft speed, not any product's firmware.
+  The allocator still bounds speed commands by the
   airframe's top speed, not by what the sagging pack can reach. The
   controllers' thrust map is at sea-level density, so a hover started at a 3000
   m field sags about 0.75 m before the velocity integrator takes it up. One
