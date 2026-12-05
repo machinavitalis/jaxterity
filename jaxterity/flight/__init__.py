@@ -33,7 +33,16 @@ from .environment import (
     Wind,
     WindAtVehicle,
     enu_to_world,
+    frd_to_body,
+    ned_to_world,
+    px4_attitude_to_world,
     turbulence_parameters,
+)
+from .excitation import (
+    ExcitationSource,
+    ManoeuvrePlan,
+    identification_plan,
+    validation_plan,
 )
 from .laws import (
     RateLaw,
@@ -128,6 +137,13 @@ __all__ = [
     "Gust",
     "WindAtVehicle",
     "enu_to_world",
+    "ned_to_world",
+    "frd_to_body",
+    "px4_attitude_to_world",
+    "ManoeuvrePlan",
+    "ExcitationSource",
+    "identification_plan",
+    "validation_plan",
     "turbulence_parameters",
     "SensorSettings",
     "SampledNoise",

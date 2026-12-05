@@ -19,6 +19,12 @@ from .._lazy import attach
 
 if TYPE_CHECKING:
     from ._actuator import actuator
+    from ._multirotor import (
+        INFORMED_BELOW,
+        MULTIROTOR_PARAMETERS,
+        MultirotorRecipe,
+        fitted_multirotor,
+    )
     from ._robot_recipes import contact, full_body, inertial
     from .diff import parameter_jacobian
     from .hybrid import (
@@ -95,6 +101,10 @@ __all__ = [
     "inertial",
     "full_body",
     "contact",
+    "MultirotorRecipe",
+    "fitted_multirotor",
+    "MULTIROTOR_PARAMETERS",
+    "INFORMED_BELOW",
     *sorted(_RECIPE_NAMES),
 ]
 
@@ -125,6 +135,12 @@ __getattr__, __dir__ = attach(
         ),
         "._actuator": ("actuator",),
         "._robot_recipes": ("inertial", "full_body", "contact"),
+        "._multirotor": (
+            "INFORMED_BELOW",
+            "MULTIROTOR_PARAMETERS",
+            "MultirotorRecipe",
+            "fitted_multirotor",
+        ),
         ".recipes": tuple(sorted(_RECIPE_NAMES)),
     },
 )

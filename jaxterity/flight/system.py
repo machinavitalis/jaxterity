@@ -39,6 +39,7 @@ from ..errors import JaxterityError
 from ..robot.block import RobotBlock
 from .blocks import RotorForce
 from .environment import AirData, Wind, add_wind, seed_turbulence
+from .excitation import ExcitationSource, ManoeuvrePlan
 from .mission import (
     Arming,
     FlightEvents,
@@ -99,6 +100,7 @@ class QuadrotorSystem:
     guidance: Any = None  #: Guidance
     log: Any = None  #: TransitionLog
     ground: Any = None  #: GroundContact
+    excitation: Any = None  #: ExcitationSource
 
     def context(self, key=None):
         """A context at the initial condition the system was built with.
@@ -166,6 +168,10 @@ def quadrotor_system(
     field_elevation: float = 0.0,
     sensors: SensorSettings | None = None,
     mission: Mission | None = None,
+    plant: Airframe | None = None,
+    plant_propulsion: PropulsionSpec | None = None,
+    plant_battery: PackSpec | None = None,
+    excitation: ManoeuvrePlan | None = None,
     rates: LoopRates = LoopRates(),
     position: dict | None = None,
     velocity: dict | None = None,
@@ -221,6 +227,17 @@ def quadrotor_system(
         origin), takes off, and lands. ``position_setpoint`` is then unused,
         and the position loop's speed bounds and the velocity loop's horizontal
         acceleration bound are the mission's.
+    plant : Airframe or None
+        The aircraft that flies, when it is not the one the controllers and the
+        estimator were designed for (``airframe``): its body, rotors, drag and
+        mass.
+    plant_propulsion, plant_battery : PropulsionSpec, PackSpec or None
+        Likewise the motors, propellers and pack that fly.
+    excitation : ManoeuvrePlan or None
+        Fly this time table of setpoints and rate doublets
+        (:mod:`jaxterity.flight.excitation`), relative to ``q0`` and
+        ``yaw_setpoint``; ``position_setpoint`` is then unused. Not with a
+        mission.
     rates : LoopRates
         Rates of the cascade's loops.
     position, velocity, attitude, rate, speed_controller : dict or None
@@ -261,6 +278,14 @@ def quadrotor_system(
     """
     n = airframe.rotors.n_rotors
     q0 = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] if q0 is None else q0
+    flies = airframe if plant is None else plant
+    unit_flies = propulsion if plant_propulsion is None else plant_propulsion
+    pack_flies = battery if plant_battery is None else plant_battery
+    if excitation is not None and mission is not None:
+        raise JaxterityError(
+            "quadrotor_system: an excitation is flown in one flight mode; give "
+            "either excitation or mission."
+        )
     if mission is not None and not abs(float(q0[2])) <= 0.1:
         raise JaxterityError(
             "quadrotor_system: a mission starts on the ground, which is at z = 0, "
@@ -323,8 +348,8 @@ def quadrotor_system(
 
         power = add_propulsion_network(
             builder,
-            propulsion,
-            battery,
+            unit_flies,
+            pack_flies,
             n,
             w0=w0,
             soc0=soc0,
@@ -334,22 +359,22 @@ def quadrotor_system(
         speeds, soc, voltage = power.speeds, power.soc, power.voltage
     else:
         power = builder.add(
-            ElectricPropulsion(propulsion, battery, n, w0=w0, soc0=soc0)
+            ElectricPropulsion(unit_flies, pack_flies, n, w0=w0, soc0=soc0)
         )
         duty_in, density_in = power.input_ports
         speeds, soc, voltage = power.output_ports[:3]
     air = builder.add(AirData(field_elevation=field_elevation))
     force = builder.add(
         RotorForce(
-            airframe.rotors,
-            drag_coefficient=airframe.drag_coefficient,
+            flies.rotors,
+            drag_coefficient=flies.drag_coefficient,
             density_input=True,
         )
     )
-    body = builder.add(RobotBlock(airframe.robot, q0, qd0))
+    body = builder.add(RobotBlock(flies.robot, q0, qd0))
     ground: Any = None
     if mission is not None:
-        ground = builder.add(GroundContact(airframe.mass, airframe.inertia))
+        ground = builder.add(GroundContact(flies.mass, flies.inertia))
     total = builder.add(Adder(2 if ground is None else 3, name="total_force"))
     q, qd = body.output_ports
     density = air.output_ports[0]
@@ -361,7 +386,7 @@ def quadrotor_system(
             q=q,
             qd=qd,
             force=total.output_ports[0],
-            mass=airframe.mass,
+            mass=flies.mass,
             q0=q0,
             qd0=qd0,
         )
@@ -375,6 +400,13 @@ def quadrotor_system(
     command = cascade.allocator.output_ports[0]
     manager = events = guidance = log = None
     setpoint = position_source.output_ports[0]
+    heading = yaw_source.output_ports[0]
+    offset = source = None
+    if excitation is not None:
+        source = builder.add(
+            ExcitationSource(excitation, np.asarray(q0, float)[:3], yaw_setpoint)
+        )
+        setpoint, heading, offset = source.output_ports
     if mission is not None:
         home = np.asarray(q0, dtype=float)[:3]
         clock = builder.add(Clock(name="mission_clock"))
@@ -430,7 +462,8 @@ def quadrotor_system(
         builder,
         cascade,
         position_setpoint=setpoint,
-        yaw_setpoint=yaw_source.output_ports[0],
+        yaw_setpoint=heading,
+        rate_offset=offset,
         q=seen_q,
         qd=seen_qd,
     )
@@ -480,6 +513,7 @@ def quadrotor_system(
         guidance=guidance,
         log=log,
         ground=ground,
+        excitation=source,
     )
 
 

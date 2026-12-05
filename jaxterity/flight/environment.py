@@ -89,6 +89,76 @@ def enu_to_world(velocity):
     return jnp.stack([velocity[..., 1], -velocity[..., 0], velocity[..., 2]], axis=-1)
 
 
+def ned_to_world(vector):
+    """A north-east-down vector in the airframe's world frame (x N, y W, z up).
+
+    The same flips take a front-right-down body vector (PX4's body frame) to the
+    airframe's front-left-up body frame, see :func:`frd_to_body`.
+
+    Args
+    ----
+    vector : array-like ``(..., 3)``
+        ``[north, east, down]``.
+
+    Returns
+    -------
+    Array ``(..., 3)``
+        ``[north, west, up]``, in the same units.
+
+    Frame
+    -----
+    in: north-east-down; out: world (x north, y west, z up).
+
+    Units
+    -----
+    that of the input.
+
+    Examples
+    --------
+    >>> ned_to_world([0.0, 1.0, 0.0]).tolist()  # eastward is minus west
+    [0.0, -1.0, 0.0]
+    """
+    return jnp.asarray(vector) * jnp.array([1.0, -1.0, -1.0])
+
+
+def frd_to_body(vector):
+    """A front-right-down body vector in the airframe's front-left-up frame.
+
+    Frame
+    -----
+    in: body front-right-down; out: body front-left-up.
+
+    Units
+    -----
+    that of the input.
+    """
+    return jnp.asarray(vector) * jnp.array([1.0, -1.0, -1.0])
+
+
+def px4_attitude_to_world(quaternion):
+    """PX4's attitude (front-right-down body to NED) in the airframe's frames.
+
+    Args
+    ----
+    quaternion : array-like ``(..., 4)``
+        ``(w, x, y, z)``, as ``vehicle_attitude.q``.
+
+    Returns
+    -------
+    Array ``(..., 4)``
+        ``(w, x, y, z)`` from the front-left-up body to the north-west-up world.
+
+    Frame
+    -----
+    in: FRD body to NED; out: body to world.
+
+    Units
+    -----
+    dimensionless.
+    """
+    return jnp.asarray(quaternion) * jnp.array([1.0, 1.0, -1.0, -1.0])
+
+
 @dataclasses.dataclass(frozen=True)
 class Gust:
     """A "1 − cosine" gust that the air carries past the vehicle.

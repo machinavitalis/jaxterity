@@ -209,6 +209,50 @@ Each entry has the same shape:
 - **Workaround**: tune on a segment without a change, and judge missions by
   sampling.
 
+### Multirotor calibration
+
+- **Area**: `jaxterity/sysid/_multirotor.py`, `calibrate/multirotor.py`, `calibrate/px4.py`
+- **Status**: partial
+- **What works**: an equation-error fit of a quadrotor's model from one flight,
+  its intervals, and a held-out prediction, on planted values in simulation.
+- **What it is not**: a calibration of any real vehicle. No flight or bench data
+  has been used, and the simulation that makes the data shares the equations
+  the recipe fits. It takes as known the weighed mass, the hubs' places about
+  the centre of mass, principal axes along the body axes, the motor constant,
+  the pack's open-circuit curve and polarisation time constant, the speed
+  controllers' rpm scale (a wrong pole count is absorbed into the fitted values
+  without a word) and calm air. A constant turning acceleration about each
+  axis is fitted beside the parameters, which takes up a centre of mass off by
+  millimetres or a steady wind; what varies with the manoeuvres is not.
+  The airframe model has no reaction torque from rotor acceleration, no rotor
+  gyroscopic torque, no inflow effect on thrust or torque and no drag beyond the
+  rotors': on a real log the fitted values, the yaw inertia first, would absorb
+  them, and the stated intervals (with their 0.5 % model-error allowance) would
+  not. A parameter whose whole-flight standard deviation exceeds 20 % is not
+  fitted. The identification flight leaves little duty headroom: it needs a
+  charged pack near sea level. The values are stated at a 250 Hz record; below
+  100 Hz the intervals can miss the truth, and the recipe says so.
+- **Records that are not clean flight**: samples where a rotor idles or the
+  thrust does not carry the weight, and windows across gaps in the time stamps,
+  are left out with a warning. A vehicle light on its feet, thrust near its
+  weight, passes for a flying one: crop the record. A residual above 0.5 m/s^2,
+  0.05 rad/s, 10 rad/s or 0.1 V is warned of; below those, a wrong signal can
+  still bias the fit.
+- **PX4 logs**: never run on a log from a flight, nor with `pyulog` installed.
+  PX4 does not say which current `esc_current` is; where it is the current drawn
+  from the pack (not the winding current), the torque constant, motor inertia
+  and yaw inertia cannot be fitted. `sensor_combined` must be logged at 200 Hz
+  or more and `esc_status` at 50 Hz or more (100 Hz for winding currents).
+  PX4's default log has `esc_status` at 10 Hz, so it is refused: the logger's
+  high-rate profile (`SDLOG_PROFILE`) records it faster. The speed controllers'
+  own report rate and whether their currents are averages or instants are not
+  known. That profile still has the battery at 5 Hz: in simulation, 5 Hz
+  readings that are instants rather than averages put the pack resistance off by
+  up to 2.8 %. The accelerometer and gyro are used as logged, without PX4's bias
+  estimates.
+- **Workaround**: record winding currents, or measure the propeller's torque and
+  the motor's step response on a thrust stand.
+
 ### GNSS receiver and barometric altimeter
 
 - **Area**: `jaxterity/sensors/gnss.py`, `barometer.py`

@@ -50,6 +50,12 @@ if TYPE_CHECKING:
         design_hold_excitation,
         simulate_hold_window,
     )
+    from .multirotor import (
+        EscNoise,
+        PredictionError,
+        multirotor_prediction_error,
+        simulate_identification_flight,
+    )
     from .pose_conditioned import (
         POSE_TOLERANCE_TICKS,
         CanonicalPose,
@@ -63,6 +69,7 @@ if TYPE_CHECKING:
         require_same_pose,
     )
     from .prior import GaussianPrior
+    from .px4 import PX4_TOPICS, px4_telemetry, read_ulog
     from .simulation_error import (
         identify_simulation_error,
         replay_commanded_capture,
@@ -115,6 +122,13 @@ __getattr__, __dir__ = attach(
             "design_hold_excitation",
             "simulate_hold_window",
         ),
+        ".multirotor": (
+            "EscNoise",
+            "PredictionError",
+            "multirotor_prediction_error",
+            "simulate_identification_flight",
+        ),
+        ".px4": ("PX4_TOPICS", "px4_telemetry", "read_ulog"),
         ".pose_conditioned": (
             "POSE_TOLERANCE_TICKS",
             "CanonicalPose",
@@ -193,4 +207,11 @@ __all__ = [
     "HoldExcitation",
     "design_hold_excitation",
     "simulate_hold_window",
+    "EscNoise",
+    "PredictionError",
+    "multirotor_prediction_error",
+    "simulate_identification_flight",
+    "PX4_TOPICS",
+    "px4_telemetry",
+    "read_ulog",
 ]

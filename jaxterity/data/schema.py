@@ -394,6 +394,90 @@ class RotorSpeedTelemetry(Telemetry):
     )
 
 
+class MultirotorTelemetry(Telemetry):
+    """A multirotor's flight, on one clock: what identifies its vehicle model.
+
+    World axes are x north, y west, z up; body axes front, left, up (the flight
+    package's airframe). A reading that a vehicle does not report is left
+    ``None``; :class:`~jaxterity.sysid.MultirotorRecipe` then names what it
+    cannot tell apart without it.
+
+    Fields
+    ------
+    accel : numpy.ndarray, shape ``(n, 3)``, units m/s^2
+        Specific force at the centre of mass, body axes (an accelerometer).
+    gyro : numpy.ndarray, shape ``(n, 3)``, units rad/s
+        Body angular velocity. A constant bias does not matter.
+    attitude : numpy.ndarray, shape ``(n, 4)``
+        Body-to-world unit quaternion ``(w, x, y, z)``.
+    velocity, position : numpy.ndarray, shape ``(n, 3)``, units m/s, m
+        Of the centre of mass, world axes.
+    pack_voltage, pack_current : numpy.ndarray, shape ``(n,)``, units V, A
+        At the pack's terminals; current positive when discharging.
+    soc : numpy.ndarray, shape ``(n,)``
+        State of charge as the vehicle reports it, 0 to 1.
+    rotor_speed : numpy.ndarray | None, shape ``(n, n_rotors)``, units rad/s
+        Shaft speeds, in the airframe's rotor order (speed-controller rpm).
+    motor_current : numpy.ndarray | None, shape ``(n, n_rotors)``, units A
+        Motor winding currents.
+    air_density : numpy.ndarray | None, shape ``(n,)``, units kg/m^3
+        Density of the air at the vehicle.
+    """
+
+    accel: np.ndarray
+    gyro: np.ndarray
+    attitude: np.ndarray
+    velocity: np.ndarray
+    position: np.ndarray
+    pack_voltage: np.ndarray
+    pack_current: np.ndarray
+    soc: np.ndarray
+    rotor_speed: np.ndarray | None = None
+    motor_current: np.ndarray | None = None
+    air_density: np.ndarray | None = None
+
+    CHANNELS: ClassVar[tuple[ChannelSpec, ...]] = (
+        ChannelSpec("accel", "m/s^2", frame="body", description="specific force"),
+        ChannelSpec("gyro", "rad/s", frame="body", description="angular velocity"),
+        ChannelSpec("attitude", "-", frame="world", description="quaternion wxyz"),
+        ChannelSpec("velocity", "m/s", frame="world", description="velocity"),
+        ChannelSpec("position", "m", frame="world", description="position"),
+        ChannelSpec("pack_voltage", "V", description="pack terminal voltage"),
+        ChannelSpec("pack_current", "A", description="pack current"),
+        ChannelSpec("soc", "-", description="state of charge"),
+        ChannelSpec("rotor_speed", "rad/s", description="shaft speeds"),
+        ChannelSpec("motor_current", "A", description="winding currents"),
+        ChannelSpec("air_density", "kg/m^3", description="air density"),
+    )
+
+    @model_validator(mode="after")
+    def _validate_shapes(self) -> "MultirotorTelemetry":
+        n = self.time.size
+        widths = {"accel": 3, "gyro": 3, "attitude": 4, "velocity": 3, "position": 3}
+        for name in ("pack_voltage", "pack_current", "soc", "air_density"):
+            widths[name] = 0
+        for name in ("rotor_speed", "motor_current"):
+            array = getattr(self, name)
+            widths[name] = (
+                array.shape[1] if array is not None and array.ndim == 2 else 1
+            )
+        for name, width in widths.items():
+            array = getattr(self, name)
+            expected = (n, width) if width else (n,)
+            if array is not None and array.shape != expected:
+                raise SchemaError(
+                    f"MultirotorTelemetry.{name} must have shape {expected}, got "
+                    f"{array.shape}."
+                )
+        speed, current = self.rotor_speed, self.motor_current
+        if speed is not None and current is not None and speed.shape != current.shape:
+            raise SchemaError(
+                "MultirotorTelemetry: rotor_speed and motor_current must have one "
+                f"column per rotor each, got {speed.shape} and {current.shape}."
+            )
+        return self
+
+
 class PneumaticTelemetry(Telemetry):
     """Double-acting pneumatic cylinder telemetry.
 
@@ -852,6 +936,7 @@ __all__ = [
     "BacklashTelemetry",
     "LinearTransmissionTelemetry",
     "TorqueStepTelemetry",
+    "MultirotorTelemetry",
     "PneumaticTelemetry",
     "CurrentSenseTelemetry",
     "TemperatureSensorTelemetry",

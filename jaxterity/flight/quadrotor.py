@@ -123,8 +123,19 @@ def _add_cascade(
     )
 
 
-def _wire_cascade(builder, c: _Cascade, *, position_setpoint, yaw_setpoint, q, qd):
-    """Connect the loops to their setpoints and to the state they fly on."""
+def _wire_cascade(
+    builder, c: _Cascade, *, position_setpoint, yaw_setpoint, q, qd, rate_offset=None
+):
+    """Connect the loops to their setpoints and to the state they fly on.
+
+    ``rate_offset`` is added to the attitude loop's body-rate setpoint.
+    """
+    rate_setpoint = c.attitude.output_ports[0]
+    if rate_offset is not None:
+        added = builder.add(Adder(2, name="rate_setpoint_with_offset"))
+        builder.connect(rate_setpoint, added.input_ports[0])
+        builder.connect(rate_offset, added.input_ports[1])
+        rate_setpoint = added.output_ports[0]
     for source, destination in (
         (position_setpoint, c.position.input_ports[0]),
         (q, c.position.input_ports[1]),
@@ -133,7 +144,7 @@ def _wire_cascade(builder, c: _Cascade, *, position_setpoint, yaw_setpoint, q, q
         (yaw_setpoint, c.velocity.input_ports[2]),
         (c.velocity.output_ports[0], c.attitude.input_ports[0]),
         (q, c.attitude.input_ports[1]),
-        (c.attitude.output_ports[0], c.rate.input_ports[0]),
+        (rate_setpoint, c.rate.input_ports[0]),
         (qd, c.rate.input_ports[1]),
         (c.velocity.output_ports[1], c.allocator.input_ports[0]),
         (c.rate.output_ports[0], c.allocator.input_ports[1]),

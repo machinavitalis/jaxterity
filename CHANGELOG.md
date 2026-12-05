@@ -52,6 +52,23 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   `quadrotor_part_2_failures.ipynb`): a mission in wind from assembly to
   landing with its tracking error and energy, then a low battery and a lost
   GNSS, each ending on the ground.
+- **Manoeuvres that identify a quadrotor** (`flight.ManoeuvrePlan`,
+  `identification_plan`, `validation_plan`): setpoints and rate doublets flown
+  in one flight mode by `quadrotor_system(excitation=...)`, which also takes a
+  `plant`, `plant_propulsion` and `plant_battery` that differ from the vehicle
+  the controllers were designed for.
+- **A multirotor calibration recipe** (`sysid.MultirotorRecipe`,
+  `data.MultirotorTelemetry`, `sysid.fitted_multirotor`): thrust and torque
+  constants, motor inertia, rotor drag, the three inertias and pack resistance
+  from one flight, with intervals; what the signals cannot separate is named,
+  not fitted, and samples on the ground or across gaps are left out with a
+  warning. `calibrate.simulate_identification_flight` and
+  `multirotor_prediction_error` fly planted truths and score a held-out flight.
+  Tested in simulation only.
+- **PX4 logs as multirotor telemetry** (`calibrate.px4_telemetry`, `read_ulog`
+  with the `[ulog]` extra): the topics' frames, units and rates mapped onto one
+  clock, cropped with `span`, with floors on the logging rates; `flight.ned_to_world`, `frd_to_body` and `px4_attitude_to_world` are
+  the frame conversions. Not run on a log from a flight.
 - **A GNSS receiver and a barometric altimeter** (`sensors.GNSS`,
   `sensors.Barometer`): sampled, with seeded white noise and random-walk bias;
   GNSS adds latency and dropout windows that hold the last fix and clear

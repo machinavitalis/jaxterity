@@ -59,6 +59,9 @@ mujoco = ["mujoco>=4.0,<4.1", "mujoco-mjx>=4.0,<4.1"]
 # not pip-installable. Re-add only if a Gazebo-free build path lands.
 rerun = ["rerun-sdk>=0.23"]
 mocap = ["h5py>=3.0", "pandas>=2.0"]
+# PX4 flight logs (jaxterity.calibrate.read_ulog); importing the log's arrays
+# needs nothing.
+ulog = ["pyulog>=1.0"]
 # Telemetry loaders (CSV/Parquet/HDF5). CSV needs only pandas; Parquet needs
 # pyarrow; HDF5 needs h5py.
 data = ["pandas>=2.0", "pyarrow>=14", "h5py>=3.0"]
