@@ -130,16 +130,28 @@ Each entry has the same shape:
   averaged model checked against Jaxonomy's compiled units.
 - **What it is not**: compared with a bench or a flight. The averaged block
   drops the motor inductance. Thrust and torque are static (no inflow or
-  advance ratio), there is no iron loss, no-load current, heating, low-voltage
-  cut-off or temperature dependence, and the pack's resistance does not change
-  with charge. The speed controller is a feed-forward map and a proportional
-  gain on the true shaft speed, not any product's firmware. The allocator still
-  bounds speed commands by the airframe's top speed, not by what the sagging
-  pack can reach. The controllers' thrust map is at sea-level density, so a
-  hover started at a 3000 m field sags about 0.75 m before the velocity
-  integrator takes it up. One battery cannot be shared by calling Jaxonomy's unit
-  builder several times (it fails to compile), so the compiled reference joins
-  four units to the pack outside the circuit, through a half-millisecond lag.
+  advance ratio), there is no iron loss, no-load current, heating or
+  temperature dependence, and the pack's resistance does not change with
+  charge. There is no low-voltage cut-off: the pack delivers down to zero
+  charge whatever its voltage under load. Its end there is a linear fall over
+  the last 0.1 % of charge, chosen so that a run and its gradient pass through
+  it; it is not a cell's measured collapse, and no BMS or speed controller was
+  compared. With `network=True` the end is all or nothing at zero charge, and
+  the units' motors are left braking, not open. `hover_point` takes no account
+  of the end: asked at zero charge it still gives a hover. Also with
+  `network=True`, the pack's terminal voltage, which the `voltage` port reads
+  and the units are supplied with, is high at first by about the
+  series-resistance drop (0.26 V at 20 A on the X500's pack), and the error
+  dies away with the RC pair's time constant; that flight is compared with the
+  averaged block in position and shaft speed only. The speed controller is a
+  feed-forward map and a proportional gain on the true shaft speed, not any
+  product's firmware. The allocator still bounds speed commands by the
+  airframe's top speed, not by what the sagging pack can reach. The
+  controllers' thrust map is at sea-level density, so a hover started at a 3000
+  m field sags about 0.75 m before the velocity integrator takes it up. One
+  battery cannot be shared by calling Jaxonomy's unit builder several times (it
+  fails to compile), so the compiled reference joins four units to the pack
+  outside the circuit, through a half-millisecond lag.
 - **Workaround**: none needed for flight-loop studies at the stated fidelity.
 
 ### Air and wind
@@ -185,7 +197,9 @@ Each entry has the same shape:
   rule. No operator or radio link, terrain or obstacles, rally point,
   motor or sensor fault, pre-landing site check or re-arming. The battery
   monitor reads the true charge, and the reserve is a fixed fraction, not an
-  estimate of the energy to get home. With GNSS lost the horizontal position is
+  estimate of the energy to get home: on a mission longer than the pack the
+  vehicle turns back, comes down where the pack empties and stays in return.
+  With GNSS lost the horizontal position is
   dead reckoning, so a landing then drifts (about 10 m in the default flight,
   8 s without a fix and then 17 s of descent). The setpoint moves toward each target
   with no speed feed-forward, so the vehicle trails it by about 3 m at cruise.

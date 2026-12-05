@@ -10,6 +10,12 @@ and feeds each unit's supply through a voltage source. The total current passes
 through a first-order lag (``current_lag``) between the two, which breaks the
 algebraic loop.
 
+The pack ends at zero charge, all at once: from then the units get duty 0, which
+shorts their motors and draws nothing, and the ``soc`` port is never below 0.
+(The averaged block instead fades over its last 0.1 % and leaves its motors
+open.) Both are blocks around the compiled components, which have no such limit
+of their own.
+
 Why not one network: calling the unit builder several times on one battery fails
 to compile (parallel grounds and sensors), and a hand-wired network of four
 motors on one battery did not finish compiling in ten minutes.
@@ -32,7 +38,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+import jax.numpy as jnp
 import jaxonomy
+from jaxonomy.framework.leaf_system import LeafSystem
 from jaxonomy.library import Adder, Demultiplexer, Gain, Integrator, Multiplexer
 
 from ..errors import JaxterityError
@@ -52,6 +60,20 @@ class PropulsionNetwork(NamedTuple):
     current: Any  #: output port, pack current, A
     units: tuple  #: the compiled unit systems
     pack: Any  #: the compiled pack system
+
+
+class _FromPack(LeafSystem):
+    """One signal made from others, with no events of its own."""
+
+    def __init__(self, calc, inputs, default, *, name: str):
+        super().__init__(name=name)
+        for port in inputs:
+            self.declare_input_port(name=port)
+        self.declare_output_port(
+            lambda time, state, *values, **params: calc(*values),
+            name="out",
+            default_value=default,
+        )
 
 
 def _acausal():
@@ -165,7 +187,27 @@ def add_propulsion_network(
     soc = pin(battery, "soc", pack_system.output_ports, pack_system.outsym_to_portid)
     load_in = pin(load, "i", pack_system.input_ports, pack_system.insym_to_portid)
 
+    # An empty pack drives no duty, and its charge reads no lower than empty.
+    driven = builder.add(
+        _FromPack(
+            lambda duty, charge: jnp.where(charge > 0.0, duty, 0.0),
+            ("duty", "soc"),
+            jnp.zeros(n_units),
+            name="driven_duty",
+        )
+    )
+    charge = builder.add(
+        _FromPack(
+            lambda charge: jnp.maximum(charge, 0.0),
+            ("soc",),
+            jnp.asarray(float(soc0)),
+            name="charge",
+        )
+    )
     duty = builder.add(Demultiplexer(n_units, name="unit_duties"))
+    builder.connect(soc, driven.input_ports[1])
+    builder.connect(soc, charge.input_ports[0])
+    builder.connect(driven.output_ports[0], duty.input_ports[0])
     density = builder.add(Gain(1.0, name="unit_density"))
     speeds = builder.add(Multiplexer(n_units, name="unit_speeds"))
     total = builder.add(Adder(n_units, name="total_current"))
@@ -220,10 +262,10 @@ def add_propulsion_network(
     builder.connect(rate.output_ports[0], lagged.input_ports[0])
     builder.connect(lagged.output_ports[0], load_in)
     return PropulsionNetwork(
-        duty=duty.input_ports[0],
+        duty=driven.input_ports[0],
         density=density.input_ports[0],
         speeds=speeds.output_ports[0],
-        soc=soc,
+        soc=charge.output_ports[0],
         voltage=voltage,
         current=total.output_ports[0],
         units=tuple(units),

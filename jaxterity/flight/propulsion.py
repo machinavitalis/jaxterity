@@ -15,19 +15,28 @@ each other.
 
 Model — for unit *k*, with pack terminal voltage ``V``::
 
-    i_k   = (d_k V − K ω_k) / (R_m + d_k² R_s)             motor current, A
+    i_k   = s (d_k V − K ω_k) / (R_m + d_k² R_s)           motor current, A
     I     = Σ d_k i_k                                      pack current, A
     V     = V_oc(soc) − u_p − R_b I                        solved exactly
     J ω̇_k = K i_k − C_Q ρ n_k |n_k| D⁵                     n = ω / 2π, rev/s
     soc'  = −I / (3600 Q)
     u_p'  = I / C_p − u_p / (R_p C_p)
+    s     = soc / 0.001, held to [0, 1]                    1 until the pack ends
 
 and thrust ``C_T ρ n² D⁴`` along the propeller's axis. ``C_T``, ``C_Q`` are the
 static coefficients, so thrust does not fall with airspeed.
 
+The pack ends. Over its last 0.1 % of charge the controllers connect their
+motors to it for a falling share ``s`` of the time, so no more is drawn than it
+holds. An empty pack gives no current and the motors are open: the rotors run
+down against their propellers alone. The terminal voltage then reads the curve's
+value at zero charge, less what is left on the RC pair. The fall is continuous,
+so the gradient of a flight that empties its pack follows the moment it empties.
+
 Not modelled: switching, controller and motor losses other than winding and
 supply resistance (no iron loss or no-load current), heating, the dependence of
-the pack on temperature and age, a low-voltage cut-off, propeller inflow.
+the pack on temperature and age, a low-voltage cut-off (the pack delivers down
+to zero charge, whatever its voltage under load), propeller inflow.
 
 Frame
 -----
@@ -58,6 +67,13 @@ from ._units import declare_units
 SEA_LEVEL_DENSITY = 1.225
 #: Smooths ``n |n|`` through zero, rev/s (as Jaxonomy's ``Propeller`` does).
 _REV_FLOOR = 1e-9
+#: The state of charge under which a pack's delivery falls to nothing at zero.
+_LAST_CHARGE = 1e-3
+
+
+def _delivered(soc):
+    """The share of the commanded current a pack at charge ``soc`` delivers."""
+    return jnp.clip(soc / _LAST_CHARGE, 0.0, 1.0)
 
 
 def _array(x):
@@ -352,7 +368,8 @@ def solve_circuit(
     speed : array-like ``(n,)``
         Shaft speeds, rad/s.
     soc : float
-        State of charge.
+        State of charge. Under 0.001 every motor's current is scaled by
+        ``soc / 0.001``; at 0 and below there is none.
     polarisation : float
         Voltage across the pack's RC pair, V.
 
@@ -370,13 +387,14 @@ def solve_circuit(
     V, A.
     """
     d = jnp.clip(duty, 0.0, 1.0)
+    share = _delivered(soc)
     source = open_circuit_voltage(pack, soc) - polarisation
     resistance = unit.motor_resistance + d**2 * unit.supply_resistance
     back_emf = unit.motor_constant * speed
-    a = jnp.sum(d**2 / resistance)
-    b = jnp.sum(d * back_emf / resistance)
+    a = jnp.sum(d**2 / resistance) * share
+    b = jnp.sum(d * back_emf / resistance) * share
     voltage = (source + pack.resistance * b) / (1.0 + pack.resistance * a)
-    motor_current = (d * voltage - back_emf) / resistance
+    motor_current = (d * voltage - back_emf) / resistance * share
     return Circuit(voltage, jnp.sum(d * motor_current), motor_current)
 
 
@@ -610,11 +628,15 @@ class ElectricPropulsion(_Powered):
 
     Inputs ``duty`` (``n``, clipped to ``[0, 1]``) and ``density`` (kg/m³, a
     scalar or ``n``). Continuous state ``[ω(n), soc, u_p]``. Outputs ``speeds``
-    (rad/s) and ``soc``, which follow from the state alone, and ``voltage`` (V),
-    ``current`` (A, positive discharging) and ``motor_current`` (A, ``n``),
-    which follow the duty at once.
+    (rad/s) and ``soc`` (never below 0), which follow from the state alone, and
+    ``voltage`` (V), ``current`` (A, positive discharging) and
+    ``motor_current`` (A, ``n``), which follow the duty at once.
 
     The fields of ``unit`` and ``pack`` are the block's dynamic parameters.
+
+    Under a charge of 0.001 the pack delivers a falling share of the commanded
+    current, and at zero none: ``current`` and ``motor_current`` are then 0 and
+    the rotors run down. See :func:`solve_circuit`.
 
     Args
     ----
@@ -727,7 +749,8 @@ class ElectricPropulsion(_Powered):
         return state.continuous_state[: self.n_units]
 
     def _soc(self, time, state, *inputs, **params):
-        return state.continuous_state[self.n_units]
+        # A coarse step can carry the state a little past empty.
+        return jnp.maximum(state.continuous_state[self.n_units], 0.0)
 
     def _voltage(self, time, state, duty, density, **params):
         return self._circuit(state, duty, params).voltage

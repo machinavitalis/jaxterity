@@ -29,6 +29,7 @@ from jaxterity.flight import (  # noqa: E402
     Cause,
     Mission,
     Mode,
+    PackSpec,
     SensorSettings,
     Wind,
     quadrotor_system,
@@ -274,6 +275,41 @@ def test_a_pack_under_reserve_does_not_take_off():
     assert np.all(flight["mode"] == Mode.DISARMED)
     assert np.all(flight["command"] >= 0.0)
     assert flight["q"][:, 2].max() <= 0.0
+
+
+def test_a_mission_longer_than_the_pack_turns_back_and_falls_short():
+    """The manager gives the mission up at the reserve and flies for home. It has
+    no estimate of the energy that takes: the pack empties on the way, the
+    vehicle comes down where it is, and the manager stays in return."""
+    far = Mission(
+        waypoints=[(200.0, 0.0, 5.0)],
+        takeoff_height=5.0,
+        return_height=5.0,
+        geofence_radius=np.inf,
+    )
+    full = x500.battery()
+    small = PackSpec(
+        0.1,  # A·h: some twenty seconds of this aircraft
+        full.soc_points,
+        full.voltage_points,
+        full.resistance,
+        full.polarisation_resistance,
+        full.polarisation_capacitance,
+    )
+    system = _system(
+        mission=far, sensors=None, wind=(0.0, 0.0, 0.0), plant_battery=small
+    )
+    flight = _flyer(system, 24.0)()
+    assert _causes(flight) == [Cause.START, Cause.HEIGHT_REACHED, Cause.BATTERY_LOW]
+    turned = _entry(flight, Cause.BATTERY_LOW)
+    assert (turned.source, turned.dest) == (Mode.MISSION, Mode.RETURN)
+    assert flight["soc"].min() >= 0.0 and flight["soc"][-1] < 1e-9
+    assert flight["mode"][-1] == Mode.RETURN
+    # On the ground, still, well short of home.
+    assert flight["q"][:, 2].max() > 4.5
+    assert abs(flight["q"][-1, 2]) < 0.05
+    assert np.linalg.norm(flight["qd"][-1]) < 0.05
+    assert _from_home(flight) > 10.0
 
 
 def test_a_lost_gnss_holds_then_lands():

@@ -260,6 +260,12 @@ result = jaxonomy.simulate(
 `hover_point` and `hover_endurance` give the hover current and endurance without
 simulating.
 
+The pack ends: over its last 0.1 % of charge (`soc` under 0.001) it delivers a
+falling share of the commanded current, and at zero none. `soc` never reads below
+0, the shafts coast, and the vehicle comes down; the voltage then reads the rested
+curve at zero charge. There is no low-voltage cut-off, and a mission's
+`battery_reserve` is not an estimate of the energy to get home.
+
 To place the vehicle's parts in your own `DiagramBuilder`, add the loops with
 `add_cascade(builder, airframe, rates=..., position=..., velocity=...,
 attitude=..., rate=...)` and connect them with `wire_cascade(builder, cascade,

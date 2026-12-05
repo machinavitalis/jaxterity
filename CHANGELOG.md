@@ -27,6 +27,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
 - **The flight cascade in your own diagram** (`flight.add_cascade`,
   `wire_cascade`, `CascadeBlocks`): the four loops and the allocator that
   `quadrotor_diagram` and `quadrotor_system` are built with.
+- **The flight pack has an end** (`flight.ElectricPropulsion`,
+  `solve_circuit`): over its last 0.1 % of charge it delivers a falling share
+  and then nothing, `soc` never reads below 0 and the vehicle comes down;
+  `network=True` stops drawing at zero charge. Above that, flights are
+  unchanged.
 - **Electric propulsion for the quadrotor** (`jaxterity.flight`):
   `quadrotor_system` flies the cascade through speed controllers, motors and
   propellers on one battery (`ElectricPropulsion`, `PropulsionSpec`,
