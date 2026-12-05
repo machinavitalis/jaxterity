@@ -42,6 +42,12 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   extended Kalman filter gives the controllers position, velocity, attitude and
   body rate, through GNSS dropouts. `GNSS` and `Barometer` take their noise
   stream as the dynamic parameter `noise_key`, so runs can differ per context.
+- **Missions under a flight manager** (`quadrotor_system(mission=
+  flight.Mission(...))`): arm, take off, fly waypoints, return and land on a
+  flat ground, with failsafes for a low battery, a lost GNSS fix and a
+  geofence; `QuadrotorSystem.transitions(context)` gives every change with its
+  instant and cause. MCP tool `flight_x500_mission`. `VelocityController` and
+  `RateController` take `reset_input` to hold their integrators empty.
 - **A GNSS receiver and a barometric altimeter** (`sensors.GNSS`,
   `sensors.Barometer`): sampled, with seeded white noise and random-walk bias;
   GNSS adds latency and dropout windows that hold the last fix and clear

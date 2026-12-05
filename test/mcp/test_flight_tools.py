@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Jaxterity Authors
 
-"""The flight MCP tool: JSON in, a flight's response out."""
+"""The flight MCP tools: JSON in, a simulated flight's answer out."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from jaxterity.errors import JaxterityError
 from jaxterity.mcp.flight_tools import (
     FLIGHT_TOOLS,
     flight_x500_hover_power,
+    flight_x500_mission,
     flight_x500_response,
 )
 
@@ -72,3 +73,46 @@ def test_the_hover_power_tool_reports_the_hover_point_and_endurance():
         flight_x500_hover_power(soc=0.5, soc_end=0.6)
     with pytest.raises(JaxterityError, match="field_elevation_m"):
         flight_x500_hover_power(field_elevation_m=float("nan"))
+
+
+def test_the_mission_tool_returns_the_record_of_a_flight_given_up():
+    # A pack just over the reserve: it takes off, crosses it and lands.
+    out = flight_x500_mission(soc=0.3003, wind_mps=4.0, duration_s=6.0)
+    assert json.loads(json.dumps(out)) == out  # plain JSON
+    assert [e["cause"] for e in out["transitions"]] == [
+        "START",
+        "BATTERY_LOW",
+        "TOUCHDOWN",
+    ]
+    assert out["landed"] and not out["saturated"]
+    assert out["distance_from_home_m"] < 0.5 and out["max_height_m"] < 0.5
+    assert out["final_soc"] < 0.3
+    assert "simulated" in out["vehicle"]
+
+
+def test_the_mission_tool_takes_waypoints_and_a_gnss_dropout():
+    out = flight_x500_mission(
+        waypoints_m=[[5.0, 0.0, 10.0]],
+        gnss_dropout_s=[3.0, 100.0],
+        duration_s=12.0,
+    )
+    causes = {e["cause"]: e["time_s"] for e in out["transitions"]}
+    assert causes["GNSS_LOST"] == pytest.approx(4.0, abs=0.1)
+    assert causes["GNSS_TIMEOUT"] == pytest.approx(11.0, abs=0.1)
+    assert not out["landed"] and out["max_height_m"] > 3.0
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"duration_s": 1e4}, "duration_s"),
+        ({"soc": 0.0}, "soc"),
+        ({"wind_mps": 40.0}, "wind_mps"),
+        ({"gnss_dropout_s": [5.0, 1.0]}, "gnss_dropout_s"),
+        ({"waypoints_m": [[1.0, 2.0]]}, "waypoints_m"),
+        ({"geofence_radius_m": -1.0}, "geofence_radius"),
+    ],
+)
+def test_the_mission_tool_refuses_bad_requests(arguments, message):
+    with pytest.raises(JaxterityError, match=message):
+        flight_x500_mission(**{"duration_s": 1.0, **arguments})

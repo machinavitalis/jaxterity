@@ -10,8 +10,10 @@ and :func:`quadrotor_diagram` closing them around an airframe such as
 
 :func:`quadrotor_system` is the electric aircraft: the same cascade with speed
 controllers, motors and propellers on one battery (:mod:`.propulsion`), air
-whose density follows altitude, and wind with shear, turbulence and gusts
-(:class:`Wind`, :mod:`.environment`).
+whose density follows altitude, wind with shear, turbulence and gusts
+(:class:`Wind`, :mod:`.environment`), sensors and a state estimator
+(:class:`SensorSettings`, :mod:`.navigation`) and a flight manager with a ground
+(:class:`Mission`, :mod:`.mission`).
 
 World z points up and the rotors push along body ``+z``. Everything is
 simulation on nominal values.
@@ -43,6 +45,18 @@ from .laws import (
     rate_law,
     velocity_law,
     velocity_setpoint,
+)
+from .mission import (
+    Arming,
+    Cause,
+    FlightEvents,
+    GroundContact,
+    Guidance,
+    Mission,
+    Mode,
+    Transition,
+    TransitionLog,
+    flight_state_machine,
 )
 from .navigation import (
     NavigationBlocks,
@@ -118,6 +132,16 @@ __all__ = [
     "SensorSettings",
     "SampledNoise",
     "NavigationBlocks",
+    "Mission",
+    "Mode",
+    "Cause",
+    "Transition",
+    "flight_state_machine",
+    "FlightEvents",
+    "Guidance",
+    "Arming",
+    "GroundContact",
+    "TransitionLog",
     "quadrotor_system",
     "QuadrotorSystem",
 ]

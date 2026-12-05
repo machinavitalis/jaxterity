@@ -28,6 +28,7 @@ import equinox as eqx
 import jax.numpy as jnp
 import numpy as np
 from jaxonomy.framework.leaf_system import LeafSystem
+from jaxonomy.framework.units import parse_unit
 
 from ..actuators.rotor import Rotors, rotor_generalized_force
 from ..errors import JaxterityError
@@ -49,6 +50,18 @@ def _period(rate_hz: float, name: str) -> float:
     if not rate_hz > 0:
         raise JaxterityError(f"{name}: rate_hz must be > 0, got {rate_hz}.")
     return 1.0 / float(rate_hz)
+
+
+def _declare_reset(block: LeafSystem) -> None:
+    block.declare_input_port(name="reset")
+    block.input_ports[-1].units = parse_unit("1")
+
+
+def _held(state, reset):
+    """``state``, or zeros while the optional reset input is true."""
+    if not reset:
+        return state
+    return jnp.where(jnp.asarray(reset[0], dtype=bool), 0.0, state)
 
 
 class _Block(LeafSystem):
@@ -130,6 +143,9 @@ class VelocityController(_Block):
         ``MPC_ACC_HOR_MAX``, ``MPC_ACC_UP_MAX``, ``MPC_ACC_DOWN_MAX``).
     gravity : float
         m/s².
+    reset_input : bool
+        Add an input ``reset`` (boolean); while it is true the integrator is
+        held at zero, as on a vehicle that is not armed.
     """
 
     def __init__(
@@ -146,6 +162,7 @@ class VelocityController(_Block):
         a_up_max: float = 4.0,
         a_down_max: float = 3.0,
         gravity: float = _G,
+        reset_input: bool = False,
         name: str = "velocity_controller",
     ):
         super().__init__(name=name)
@@ -169,6 +186,8 @@ class VelocityController(_Block):
         )
         for port in ("velocity_setpoint", "qd", "yaw_setpoint"):
             self.declare_input_port(name=port)
+        if reset_input:
+            _declare_reset(self)
         # [integrator (3), last velocity (3), whether it has been sampled (1)]
         self.declare_discrete_state(default_value=jnp.zeros(7))
         self.declare_periodic_update(self._update, period=self.dt, offset=0.0)
@@ -221,15 +240,15 @@ class VelocityController(_Block):
             tilt_max=params["tilt_max"],
         )
 
-    def _attitude(self, time, state, setpoint, qd, yaw, **params):
+    def _attitude(self, time, state, setpoint, qd, yaw, *reset, **params):
         return self._setpoints(state, setpoint, qd, yaw, params)[0]
 
-    def _thrust(self, time, state, setpoint, qd, yaw, **params):
+    def _thrust(self, time, state, setpoint, qd, yaw, *reset, **params):
         return self._setpoints(state, setpoint, qd, yaw, params)[1]
 
-    def _update(self, time, state, setpoint, qd, yaw, **params):
+    def _update(self, time, state, setpoint, qd, yaw, *reset, **params):
         law = self._law(state, setpoint, qd, params)
-        return jnp.concatenate([law.integral, qd[:3], jnp.ones(1)])
+        return _held(jnp.concatenate([law.integral, qd[:3], jnp.ones(1)]), reset)
 
 
 class AttitudeController(_Block):
@@ -301,6 +320,9 @@ class RateController(_Block):
     alpha_max : array-like ``(3,)``
         Bounds on the angular acceleration asked for, rad/s². Yaw's is far the
         smallest: it is made by reaction torque alone.
+    reset_input : bool
+        Add an input ``reset`` (boolean); while it is true the integrator is
+        held at zero, as on a vehicle that is not armed.
     """
 
     def __init__(
@@ -313,6 +335,7 @@ class RateController(_Block):
         kd=(0.0, 0.0, 0.0),
         integral_max: float = 3.0,
         alpha_max=(40.0, 40.0, 3.0),
+        reset_input: bool = False,
         name: str = "rate_controller",
     ):
         super().__init__(name=name)
@@ -327,6 +350,8 @@ class RateController(_Block):
         )
         self.declare_input_port(name="rate_setpoint")
         self.declare_input_port(name="qd")
+        if reset_input:
+            _declare_reset(self)
         # [integrator (3), last rate (3), whether it has been sampled (1)]
         self.declare_discrete_state(default_value=jnp.zeros(7))
         self.declare_periodic_update(self._update, period=self.dt, offset=0.0)
@@ -344,12 +369,12 @@ class RateController(_Block):
         derivative = (rate - x[3:6]) / self.dt * x[6]
         return rate_law(setpoint, rate, x[:3], derivative, dt=self.dt, **params)
 
-    def _moment(self, time, state, setpoint, qd, **params):
+    def _moment(self, time, state, setpoint, qd, *reset, **params):
         return self._law(state, setpoint, qd, params).moment
 
-    def _update(self, time, state, setpoint, qd, **params):
+    def _update(self, time, state, setpoint, qd, *reset, **params):
         law = self._law(state, setpoint, qd, params)
-        return jnp.concatenate([law.integral, qd[3:6], jnp.ones(1)])
+        return _held(jnp.concatenate([law.integral, qd[3:6], jnp.ones(1)]), reset)
 
 
 class ControlAllocator(LeafSystem):

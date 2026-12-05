@@ -8,7 +8,10 @@
 ideal rotor lag replaced by speed controllers, motors and propellers on one
 battery (:mod:`jaxterity.flight.propulsion`), with the air's density taken from
 the vehicle's altitude and, if asked for, shear, turbulence and gusts
-(:mod:`jaxterity.flight.environment`).
+(:mod:`jaxterity.flight.environment`). With sensor settings the controllers fly
+on an estimate (:mod:`jaxterity.flight.navigation`), and with a mission a flight
+manager takes the vehicle from the ground and back to it
+(:mod:`jaxterity.flight.mission`).
 
 This is a simulation on nominal values. Nothing in it has been compared with a
 flight.
@@ -29,12 +32,23 @@ from typing import Any
 
 import jax.numpy as jnp
 import jaxonomy
-from jaxonomy.library import Adder, Constant, isa_density
+import numpy as np
+from jaxonomy.library import Adder, Clock, Constant, isa_density
 
 from ..errors import JaxterityError
 from ..robot.block import RobotBlock
 from .blocks import RotorForce
 from .environment import AirData, Wind, add_wind, seed_turbulence
+from .mission import (
+    Arming,
+    FlightEvents,
+    GroundContact,
+    Guidance,
+    Mission,
+    Transition,
+    TransitionLog,
+    flight_state_machine,
+)
 from .navigation import SensorSettings, add_navigation, seed_sensors
 from .propulsion import (
     ElectricPropulsion,
@@ -80,6 +94,11 @@ class QuadrotorSystem:
     turbulence: Any = None  #: DrydenTurbulence, with a Wind that has it
     gust: Any = None  #: DiscreteGust, with a Wind that has one
     navigation: Any = None  #: NavigationBlocks, with SensorSettings
+    manager: Any = None  #: the flight manager's StateMachine, with a Mission
+    events: Any = None  #: FlightEvents
+    guidance: Any = None  #: Guidance
+    log: Any = None  #: TransitionLog
+    ground: Any = None  #: GroundContact
 
     def context(self, key=None):
         """A context at the initial condition the system was built with.
@@ -106,6 +125,31 @@ class QuadrotorSystem:
             context = seed_sensors(context, self.navigation, key)
         return context
 
+    def transitions(self, context) -> list[Transition]:
+        """The flight manager's record in a run's final context.
+
+        Args
+        ----
+        context : jaxonomy context
+            ``result.context`` of a flight of a system with a mission.
+
+        Raises
+        ------
+        JaxterityError
+            Without a mission, or if the record overflowed.
+
+        Frame
+        -----
+        n/a.
+
+        Units
+        -----
+        ns.
+        """
+        if self.log is None:
+            raise JaxterityError("This system has no mission, so no record.")
+        return self.log.entries(context[self.log.system_id].discrete_state)
+
 
 def quadrotor_system(
     airframe: Airframe,
@@ -121,6 +165,7 @@ def quadrotor_system(
     external_force=(0.0, 0.0, 0.0),
     field_elevation: float = 0.0,
     sensors: SensorSettings | None = None,
+    mission: Mission | None = None,
     rates: LoopRates = LoopRates(),
     position: dict | None = None,
     velocity: dict | None = None,
@@ -169,6 +214,13 @@ def quadrotor_system(
     sensors : SensorSettings or None
         Fly on what these sensors measure, through an estimator
         (:mod:`jaxterity.flight.navigation`). None flies on the true state.
+    mission : Mission or None
+        Fly this mission under the flight manager
+        (:mod:`jaxterity.flight.mission`): the vehicle starts disarmed with its
+        motors stopped at ``q0``, which is home (default: on the ground at the
+        origin), takes off, and lands. ``position_setpoint`` is then unused,
+        and the position loop's speed bounds and the velocity loop's horizontal
+        acceleration bound are the mission's.
     rates : LoopRates
         Rates of the cascade's loops.
     position, velocity, attitude, rate, speed_controller : dict or None
@@ -187,7 +239,8 @@ def quadrotor_system(
     Raises
     ------
     JaxterityError
-        If the pack cannot hover the airframe at ``soc0``.
+        If the pack cannot hover the airframe at ``soc0``, or a mission is given
+        with a ``q0`` that is not on the ground.
 
     Frame
     -----
@@ -208,6 +261,11 @@ def quadrotor_system(
     """
     n = airframe.rotors.n_rotors
     q0 = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] if q0 is None else q0
+    if mission is not None and not abs(float(q0[2])) <= 0.1:
+        raise JaxterityError(
+            "quadrotor_system: a mission starts on the ground, which is at z = 0, "
+            f"got q0 at z = {float(q0[2])}. Fix: a q0 with z = 0."
+        )
     qd0 = [0.0] * 6 if qd0 is None else qd0
     altitude = field_elevation + float(q0[2])
     start = hover_point(
@@ -218,6 +276,19 @@ def quadrotor_system(
         soc=soc0,
         density=isa_density(altitude),
     )
+    if mission is not None:
+        position = {
+            "v_xy_max": mission.cruise_speed,
+            "v_up_max": mission.climb_speed,
+            "v_down_max": mission.descent_speed,
+            **(position or {}),
+        }
+        velocity = {
+            "a_xy_max": mission.cruise_acceleration,
+            **(velocity or {}),
+            "reset_input": True,
+        }
+        rate = {**(rate or {}), "reset_input": True}
     if not 0.0 < float(start.duty) < 1.0:
         raise JaxterityError(
             "quadrotor_system: the pack and propulsion unit cannot hover this "
@@ -235,15 +306,17 @@ def quadrotor_system(
     wind_source = None if isinstance(wind, Wind) else constant(wind, "wind")
     disturbance = constant(force_in, "disturbance")
     cascade = _add_cascade(builder, airframe, rates, position, velocity, attitude, rate)
+    # Under a mission the flight starts disarmed, with the motors stopped.
+    armed = mission is None
     esc = builder.add(
         SpeedController(
             propulsion,
             n,
-            duty0=jnp.full(n, start.duty),
+            duty0=jnp.full(n, start.duty if armed else 0.0),
             **(speed_controller or {}),
         )
     )
-    w0 = jnp.full(n, start.speed)
+    w0 = jnp.full(n, start.speed if armed else 0.0)
     power: Any
     if network:
         from ..physics.propulsion_network import add_propulsion_network
@@ -255,7 +328,7 @@ def quadrotor_system(
             n,
             w0=w0,
             soc0=soc0,
-            current0=float(start.current),
+            current0=float(start.current) if armed else 0.0,
         )
         duty_in, density_in = power.duty, power.density
         speeds, soc, voltage = power.speeds, power.soc, power.voltage
@@ -274,7 +347,10 @@ def quadrotor_system(
         )
     )
     body = builder.add(RobotBlock(airframe.robot, q0, qd0))
-    total = builder.add(Adder(2, name="total_force"))
+    ground: Any = None
+    if mission is not None:
+        ground = builder.add(GroundContact(airframe.mass, airframe.inertia))
+    total = builder.add(Adder(2 if ground is None else 3, name="total_force"))
     q, qd = body.output_ports
     density = air.output_ports[0]
     navigation = None
@@ -296,16 +372,70 @@ def quadrotor_system(
     seen_q, seen_qd = (
         (q, qd) if navigation is None else (navigation.estimate.output_ports)
     )
+    command = cascade.allocator.output_ports[0]
+    manager = events = guidance = log = None
+    setpoint = position_source.output_ports[0]
+    if mission is not None:
+        home = np.asarray(q0, dtype=float)[:3]
+        clock = builder.add(Clock(name="mission_clock"))
+        events = builder.add(FlightEvents(mission, home, airframe.mass))
+        manager = builder.add(flight_state_machine())
+        guidance = builder.add(Guidance(mission, home))
+        arming = builder.add(Arming(n))
+        log = builder.add(TransitionLog())
+        valid = (
+            constant(1.0, "gnss_always").output_ports[0]
+            if navigation is None
+            else navigation.gnss.output_ports[2]
+        )
+        now = clock.output_ports[0]
+        out = {port.name: port for port in manager.output_ports}
+        into = {port.name: port for port in manager.input_ports}
+        for source, destination in zip(
+            (
+                seen_q,
+                seen_qd,
+                cascade.velocity.output_ports[1],
+                valid,
+                soc,
+                out["mode"],
+                out["wp"],
+                now,
+            ),
+            events.input_ports,
+        ):
+            builder.connect(source, destination)
+        for port in events.output_ports:
+            builder.connect(port, into[port.name])
+        builder.connect(now, into["t"])
+        for source, destination in zip(
+            (out["mode"], out["wp"], out["cause"], seen_q), guidance.input_ports
+        ):
+            builder.connect(source, destination)
+        for name, destination in zip(
+            ("mode", "wp", "cause", "entered"), log.input_ports
+        ):
+            builder.connect(out[name], destination)
+        builder.connect(command, arming.input_ports[0])
+        builder.connect(out["mode"], arming.input_ports[1])
+        command = arming.output_ports[0]
+        # Not armed, so nothing for the loops to integrate against.
+        builder.connect(arming.output_ports[1], cascade.velocity.input_ports[3])
+        builder.connect(arming.output_ports[1], cascade.rate.input_ports[2])
+        setpoint = guidance.output_ports[0]
+        builder.connect(q, ground.input_ports[0])
+        builder.connect(qd, ground.input_ports[1])
+        builder.connect(ground.output_ports[0], total.input_ports[2])
     _wire_cascade(
         builder,
         cascade,
-        position_setpoint=position_source.output_ports[0],
+        position_setpoint=setpoint,
         yaw_setpoint=yaw_source.output_ports[0],
         q=seen_q,
         qd=seen_qd,
     )
     for source, destination in (
-        (cascade.allocator.output_ports[0], esc.input_ports[0]),
+        (command, esc.input_ports[0]),
         (speeds, esc.input_ports[1]),
         (voltage, esc.input_ports[2]),
         (esc.output_ports[0], duty_in),
@@ -345,6 +475,11 @@ def quadrotor_system(
         turbulence=turbulence,
         gust=gust,
         navigation=navigation,
+        manager=manager,
+        events=events,
+        guidance=guidance,
+        log=log,
+        ground=ground,
     )
 
 

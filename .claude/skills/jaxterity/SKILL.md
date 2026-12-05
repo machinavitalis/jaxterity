@@ -296,6 +296,34 @@ system = quadrotor_system(
 context = system.context(jax.random.PRNGKey(seed))
 ```
 
+Pass `mission=Mission(...)` and the same builder flies from the ground and back:
+arm, take off, waypoints (relative to home, `q0`), return, land, with failsafes
+for a charge under `battery_reserve`, a GNSS fix lost for `gnss_hold_after`
+(hold, then land after `gnss_land_after`) and, while flying the waypoints, the
+geofence. `q0` must be on the ground (`z = 0`). The defaults are
+illustrative. `system.transitions(result.context)` lists every change:
+
+```python
+from jaxterity.flight import Mission
+
+system = quadrotor_system(
+    x500_airframe(), x500.propulsion(), x500.battery(),
+    mission=Mission(waypoints=((20.0, 0.0, 10.0),)),
+    sensors=SensorSettings(), wind=Wind(speed=5.0, from_direction=0.8),
+)
+result = jaxonomy.simulate(
+    system.diagram, system.context(jax.random.PRNGKey(seed)), (0.0, 45.0),
+    options=SimulatorOptions(math_backend="jax", ode_solver_method="rk4",
+                             max_minor_step_size=1e-3, max_major_steps=45_010),
+)
+for entry in system.transitions(result.context):
+    print(entry.time_ns / 1e9, entry.source.name, entry.dest.name,
+          entry.cause.name)
+```
+
+The manager, guidance and ground are `system.manager`, `system.guidance` and
+`system.ground`. Simulation only.
+
 ### Layered code-as-policies API
 
 ```python
@@ -792,6 +820,9 @@ and referenced by id (ADR-008), so artifacts are not re-passed per call:
   settling time, overshoot, errors and saturation.
   `flight_x500_hover_power(soc, soc_end, field_elevation_m)`: hover speed,
   duty, current, power and endurance on the electric propulsion model.
+  `flight_x500_mission(waypoints_m, wind_mps, wind_from_deg, soc,
+  gnss_dropout_s, geofence_radius_m, seed, duration_s)`: a whole mission on
+  simulated sensors, returning the flight manager's record.
 - `ping` — health check.
 
 ## Pitfalls & idioms (from consumer sessions)

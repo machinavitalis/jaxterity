@@ -108,19 +108,19 @@ Each entry has the same shape:
 - **Area**: `jaxterity/flight/`
 - **Status**: partial
 - **What works**: the position, velocity, attitude, rate and allocation cascade
-  on a quadrotor in simulation, to a constant position and heading.
+  on a quadrotor in simulation, to a position and heading.
 - **What it is not**: flown or checked against a vehicle, or PX4's controller.
-  It reads the true state (no estimator, no sensor noise or delay in the loop),
-  has no mission, mode, take-off or landing logic, no trajectory generator or
-  velocity and acceleration feed-forward, and no ground. Its default gains are
+  `quadrotor_diagram` reads the true state, holds a constant setpoint and has no
+  ground; sensors, an estimator and a mission come with `quadrotor_system`.
+  There is no trajectory generator or velocity and acceleration feed-forward.
+  Its default gains are
   tuned on the nominal X500, not taken from PX4 and not tuned on hardware. The
   allocator gives up yaw first but has no airmode and feeds no saturation back
   to the integrators. After a vertical step the last 1 % closes slowly, on the
   velocity integrator; a sudden 3 m/s wind at hover moves the altitude by about
   5 mm. Gains, rates and bounds are not checked for stability.
 - **Workaround**: for another airframe, build an `Airframe` and retune; for
-  estimated rather than true state, put an estimator block between the body and
-  the loops.
+  estimated rather than true state, use `quadrotor_system(sensors=...)`.
 
 ### Electric propulsion
 
@@ -175,6 +175,40 @@ Each entry has the same shape:
 - **Workaround**: set `SensorSettings` from the parts' data sheets and check
   the filter's three-sigma band on your own flights.
 
+### Flight manager and ground
+
+- **Area**: `jaxterity/flight/mission.py`
+- **Status**: partial
+- **What works**: arming, take-off, waypoints, return, landing and the battery,
+  GNSS and geofence failsafes, as a state machine at 50 Hz, with a record.
+- **What it is not**: an autopilot or a safety case, and checked against no
+  rule. No operator or radio link, terrain or obstacles, rally point,
+  motor or sensor fault, pre-landing site check or re-arming. The battery
+  monitor reads the true charge, and the reserve is a fixed fraction, not an
+  estimate of the energy to get home. With GNSS lost the horizontal position is
+  dead reckoning, so a landing then drifts (about 10 m in the default flight,
+  8 s without a fix and then 17 s of descent). The setpoint moves toward each target
+  with no speed feed-forward, so the vehicle trails it by about 3 m at cruise.
+  The geofence is judged after the fact: the vehicle passes it by a metre or
+  two; and only while flying the waypoints, so take-off, hold and return do not
+  act on it. The manager takes at most one change per 20 ms, and the record is
+  written one sample later, so a change in a run's last 20 ms is not on it. The
+  filter is not told that the vehicle is on the ground, so without fixes its
+  position goes on drifting after touchdown. On disarm the averaged motor model
+  brakes the propellers and returns current to the pack. The ground is a spring and damper under the centre of mass with a
+  levelling torque, only at world `z = 0`, where a mission must start: no landing gear, contact points,
+  friction cone or tipping. The accelerometer's truth divides by its own mass
+  parameter, which must be changed together with the body's. A context cannot
+  be built inside a traced function (Jaxonomy's filter keeps what it saw), so
+  build contexts first and set parameters inside.
+- **Gradients**: they are derivatives with the instants of every change and
+  every active bound held. Through a flight with a mode change, forward mode
+  equalled the central difference only at a step too small to move anything;
+  with a step that moved the change by one 20 ms sample the difference was
+  three times the derivative. Do not tune across mode changes by gradient.
+- **Workaround**: tune on a segment without a change, and judge missions by
+  sampling.
+
 ### GNSS receiver and barometric altimeter
 
 - **Area**: `jaxterity/sensors/gnss.py`, `barometer.py`
@@ -187,11 +221,11 @@ Each entry has the same shape:
   (Gauss-Markov) error or velocity bias, and its latency is a whole number of
   sample periods. The barometer reads altitude, with no atmosphere, pressure,
   temperature or airflow effect. `validate` checks the white noise of a still
-  trace only; bias, walk and latency have no fitter. The key is fixed when the
-  block is built. A block sampling an output at the same instant reads the
-  previous sample. No MCP tool, and the flight controller does not use them.
-- **Workaround**: rebuild the block to change the seed; feed a pressure model
-  and your own sensor block if pressure is what the consumer reads.
+  trace only; bias, walk and latency have no fitter. A block sampling an output
+  at the same instant reads the previous sample. No MCP tool of their own.
+- **Workaround**: set the parameter `noise_key` to change the seed in a context;
+  feed a pressure model and your own sensor block if pressure is what the
+  consumer reads.
 
 ### System-identification recipes
 

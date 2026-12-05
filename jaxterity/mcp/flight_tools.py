@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Jaxterity Authors
 
-"""MCP tools for flight: the X500 flown to a setpoint, and its hover power.
+"""MCP tools for flight: the X500 to a setpoint, its hover power, a mission.
 
-Each tool is pure JSON in and out. It answers from the nominal X500 entry with
-full state feedback (:mod:`jaxterity.flight`), not from a calibrated vehicle,
-and says so in its answer.
+Each tool is pure JSON in and out. It answers by simulating the nominal X500
+entry (:mod:`jaxterity.flight`), not a calibrated vehicle, and says so in its
+answer.
 """
 
 from __future__ import annotations
@@ -213,6 +213,170 @@ def flight_x500_hover_power(
     }
 
 
-FLIGHT_TOOLS = (flight_x500_response, flight_x500_hover_power)
+#: Longest mission one call simulates, s.
+_MAX_MISSION_S = 180.0
 
-__all__ = ["flight_x500_response", "flight_x500_hover_power", "FLIGHT_TOOLS"]
+
+def flight_x500_mission(
+    waypoints_m: list[list[float]] | None = None,
+    wind_mps: float = 0.0,
+    wind_from_deg: float = 0.0,
+    soc: float = 1.0,
+    gnss_dropout_s: list[float] | None = None,
+    geofence_radius_m: float = 60.0,
+    seed: int = 0,
+    duration_s: float = 60.0,
+) -> dict[str, Any]:
+    """Fly the electric X500 through a mission and report the flight record.
+
+    The whole aircraft in simulation: propulsion units on one pack, sensors and
+    a state estimator, optional wind with turbulence, and the flight manager
+    with its failsafes. Nominal values, illustrative sensor errors, pack and
+    mission numbers; nothing compared with a flight. A call takes tens of
+    seconds.
+
+    Args
+    ----
+    waypoints_m : list of [x, y, z], optional
+        Positions relative to home, none below it, m (x north, y west, z up);
+        default three points within 25 m.
+    wind_mps : float
+        Mean wind at 10 m, m/s, with shear and turbulence; 0 is still air.
+    wind_from_deg : float
+        Direction the wind blows from, clockwise from north (the compass
+        convention), degrees.
+    soc : float
+        State of charge at take-off, in ``(0, 1]``.
+    gnss_dropout_s : [start, end], optional
+        A window without GNSS fixes, s; an ``end`` beyond the flight is never.
+    geofence_radius_m : float
+        Horizontal distance from home beyond which the vehicle returns, while
+        it is flying the waypoints.
+    seed : int
+        Seed of every random source.
+    duration_s : float
+        Simulated time, s, at most 180.
+
+    Returns
+    -------
+    dict
+        ``transitions`` (``time_s``, ``from``, ``to``, ``cause``,
+        ``waypoint``), ``landed``, ``distance_from_home_m``, ``final_soc``,
+        ``max_distance_m``, ``max_height_m``, ``saturated`` (whether any rotor
+        was asked for more than it gives while armed) and ``vehicle``.
+
+    Examples
+    --------
+    >>> out = flight_x500_mission(duration_s=2.0)  # doctest: +SKIP
+    >>> out["transitions"][0]["cause"]  # doctest: +SKIP
+    'START'
+    """
+    import jax
+    import jaxonomy
+    from jaxonomy import SimulatorOptions
+    from jaxonomy.simulation.types import ResultsMode, ResultsOptions
+
+    from ..flight import (
+        Mission,
+        Mode,
+        SensorSettings,
+        Wind,
+        quadrotor_system,
+        x500_airframe,
+    )
+    from ..zoo import x500
+
+    if not 0.0 < duration_s <= _MAX_MISSION_S:
+        raise JaxterityError(
+            f"duration_s must be in (0, {_MAX_MISSION_S:g}], got {duration_s}."
+        )
+    if not 0.0 < soc <= 1.0:
+        raise JaxterityError(f"soc must be in (0, 1], got {soc}.")
+    if not (0.0 <= wind_mps <= 15.0 and np.isfinite(wind_from_deg)):
+        raise JaxterityError(
+            f"wind_mps must be in [0, 15] and wind_from_deg finite, got "
+            f"{wind_mps} and {wind_from_deg}."
+        )
+    mission_arguments: dict[str, Any] = {"geofence_radius": float(geofence_radius_m)}
+    if waypoints_m is not None:
+        mission_arguments["waypoints"] = [
+            _triple(w, "each of waypoints_m") for w in waypoints_m
+        ]
+    dropouts: tuple[tuple[float, float], ...] = ()
+    if gnss_dropout_s is not None:
+        window = np.asarray(gnss_dropout_s, dtype=float)
+        if window.shape != (2,) or not 0.0 <= window[0] < window[1]:
+            raise JaxterityError(
+                f"gnss_dropout_s must be [start, end], got {gnss_dropout_s}."
+            )
+        dropouts = ((float(window[0]), float(window[1])),)
+    wind: Any = (0.0, 0.0, 0.0)
+    if wind_mps > 0.0:
+        # The library's azimuth is from north towards east, as the compass's.
+        wind = Wind(float(wind_mps), from_direction=float(np.radians(wind_from_deg)))
+    system = quadrotor_system(
+        x500_airframe(),
+        x500.propulsion(),
+        x500.battery(),
+        mission=Mission(**mission_arguments),
+        sensors=SensorSettings(gnss_dropouts=dropouts),
+        wind=wind,
+        soc0=float(soc),
+    )
+    manager = {port.name: port for port in system.manager.output_ports}
+    result = jaxonomy.simulate(
+        system.diagram,
+        system.context(jax.random.PRNGKey(int(seed))),
+        (0.0, float(duration_s)),
+        options=SimulatorOptions(
+            math_backend="jax",
+            ode_solver_method="rk4",
+            max_minor_step_size=1e-3,
+            max_major_steps=int(duration_s * 1000) + 10,
+        ),
+        results_options=ResultsOptions(
+            mode=ResultsMode.fixed_interval, fixed_results_interval=0.0025
+        ),
+        recorded_signals={
+            "q": system.body.output_ports[0],
+            "mode": manager["mode"],
+            "saturation": system.allocator.output_ports[1],
+            "soc": system.propulsion.output_ports[1],
+        },
+        postprocess=False,
+    )
+    time = np.asarray(result.time)
+    kept = np.isfinite(time)
+    out = {name: np.asarray(v)[kept] for name, v in result.outputs.items()}
+    q = out["q"]
+    armed = out["mode"] != Mode.DISARMED
+    entries = system.transitions(result.context)
+    return {
+        "vehicle": "zoo x500, nominal parameters, simulated sensors and pack",
+        "transitions": [
+            {
+                "time_s": entry.time_ns / 1e9,
+                "from": entry.source.name,
+                "to": entry.dest.name,
+                "cause": entry.cause.name,
+                "waypoint": entry.waypoint,
+            }
+            for entry in entries
+        ],
+        "landed": bool(entries) and entries[-1].cause.name == "TOUCHDOWN",
+        "distance_from_home_m": float(np.linalg.norm(q[-1, :2])),
+        "final_soc": float(out["soc"][-1]),
+        "max_distance_m": float(np.linalg.norm(q[:, :2], axis=1).max()),
+        "max_height_m": float(q[:, 2].max()),
+        "saturated": bool(np.any(out["saturation"][armed])),
+    }
+
+
+FLIGHT_TOOLS = (flight_x500_response, flight_x500_hover_power, flight_x500_mission)
+
+__all__ = [
+    "flight_x500_response",
+    "flight_x500_hover_power",
+    "flight_x500_mission",
+    "FLIGHT_TOOLS",
+]
