@@ -11,8 +11,11 @@ The recipe must recover what was planted. Simulation only.
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 import types
+from pathlib import Path
 
 import equinox as eqx
 import jax
@@ -1276,3 +1279,20 @@ def test_read_ulog_hands_over_the_first_instance_of_each_topic(monkeypatch):
     monkeypatch.setitem(sys.modules, "pyulog", None)
     with pytest.raises(CalibrationError, match=r"jaxterity\[ulog\]"):
         read_ulog("flight.ulg")
+
+
+# -- golden ---------------------------------------------------------------
+
+_GOLDEN = Path(__file__).with_name("golden_x500_calibration.json")
+
+
+def test_the_golden_calibration(fits):
+    # The first planted flight's fit. The tolerance is a tenth of the recovery
+    # tolerance: it catches a change of the model or the fit, not of a machine.
+    got = {name: float(value) for name, value in fits[0].fitted.items()}
+    if os.environ.get("JAXTERITY_REGEN_GOLDEN"):
+        _GOLDEN.write_text(json.dumps(got, indent=2) + "\n")
+    expected = json.loads(_GOLDEN.read_text())
+    assert set(got) == set(expected)
+    for name, value in expected.items():
+        assert got[name] == pytest.approx(value, rel=0.0015), name

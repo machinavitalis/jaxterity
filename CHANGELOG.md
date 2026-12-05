@@ -69,6 +69,9 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   with the `[ulog]` extra): the topics' frames, units and rates mapped onto one
   clock, cropped with `span`, with floors on the logging rates; `flight.ned_to_world`, `frd_to_body` and `px4_attitude_to_world` are
   the frame conversions. Not run on a log from a flight.
+- **Calibration over MCP and as a tutorial** (`flight_x500_calibration`,
+  `examples/quadrotor_part_3_calibration.ipynb`): values planted on the X500,
+  flown, fitted with intervals, and held to a second flight; simulation only.
 - **A GNSS receiver and a barometric altimeter** (`sensors.GNSS`,
   `sensors.Barometer`): sampled, with seeded white noise and random-walk bias;
   GNSS adds latency and dropout windows that hold the last fix and clear

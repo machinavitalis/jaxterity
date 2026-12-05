@@ -325,6 +325,61 @@ The manager, guidance and ground are `system.manager`, `system.guidance` and
 `system.ground`; the notebooks `examples/quadrotor_part_*.ipynb` walk through a
 mission in wind and two failures. Simulation only.
 
+#### Calibrating a multirotor from its flight
+
+`sysid.MultirotorRecipe(airframe, propulsion, battery)` is a sysid recipe,
+`(telemetry, robot, hints) -> SysidResult`, over `data.MultirotorTelemetry`. It
+fits thrust and torque constants, motor inertia, rotor drag, the three
+inertias and pack resistance from one flight; mass is an input
+(`hints={"mass": ...}`).
+
+```python
+import jax
+from jaxterity.calibrate import (
+    multirotor_prediction_error, simulate_identification_flight,
+)
+from jaxterity.flight import validation_plan, x500_airframe
+from jaxterity.sysid import MultirotorRecipe, fitted_multirotor
+from jaxterity.zoo import x500
+
+airframe, unit, pack = x500_airframe(), x500.propulsion(), x500.battery()
+flight = simulate_identification_flight(airframe, unit, pack,
+                                        key=jax.random.PRNGKey(0))
+result = MultirotorRecipe(airframe, unit, pack)(flight, airframe.robot)
+print(result.fitted, result.interval(0.95), result.warnings)
+
+model = fitted_multirotor(result, airframe, unit, pack)
+held = simulate_identification_flight(airframe, unit, pack,
+                                      plan=validation_plan(),
+                                      key=jax.random.PRNGKey(1))
+print(multirotor_prediction_error(held, *model))
+```
+
+- Pass `plant=`, `plant_propulsion=`, `plant_battery=` to fly a vehicle whose
+  true values differ from the one the controllers use.
+- `identification_plan()` is flown in one flight mode and needs room and a
+  charged pack near sea level (its docstring has the bounds).
+  `recipe.by_segment(telemetry, robot, plan.segments)` says what each
+  manoeuvre informs.
+- A real log:
+  `calibrate.px4_telemetry(calibrate.read_ulog("flight.ulg"), span=(t0, t1))`
+  (`[ulog]` extra), `span` cropping to the flight, in seconds from the log's
+  first IMU sample. Log with PX4's high-rate profile (`SDLOG_PROFILE`): the
+  default has `esc_status` at 10 Hz and 50 Hz is the floor (100 Hz for winding
+  currents). `esc_current` is used only with `winding_current=True`;
+  without winding currents the torque constant, motor inertia and yaw inertia
+  are not fitted, and `result.warnings` says so. Without ESC rpm only the pack
+  resistance is.
+- Read `result.warnings` and `result.identifiability` before using a value: a
+  residual too large for the model (wrong motor order, units, time alignment,
+  wind) is a warning, and the intervals do not cover it. A wrong rpm scale
+  (pole count) is not detected.
+- `fitted_multirotor` gives the vehicle the mass the fit was made with
+  (`hints["mass"]`).
+- It recovers planted values in simulation. No real vehicle has been
+  calibrated with it, and the importer has not met a real log (see
+  `KNOWN_GAPS.md`).
+
 ### Layered code-as-policies API
 
 ```python
@@ -430,6 +485,7 @@ match:
 | `sysid.inertial`        | Chirp excitation + mocap                   | Link masses, COMs, inertia tensors  |
 | `sysid.full_body`       | Joint trajectory (no mocap required)       | Full kinematic parameter set        |
 | `sysid.contact`         | Impact data (force/torque + position)      | Friction coefficients, stiffness    |
+| `sysid.MultirotorRecipe` | A multirotor's identification flight      | Rotor constants, motor, drag, inertias, pack resistance |
 
 Each recipe documents its required telemetry schema in its docstring.
 Read the docstring before calling.
@@ -824,6 +880,10 @@ and referenced by id (ADR-008), so artifacts are not re-passed per call:
   `flight_x500_mission(waypoints_m, wind_mps, wind_from_deg, soc,
   gnss_dropout_s, geofence_radius_m, seed, duration_s)`: a whole mission on
   simulated sensors, returning the flight manager's record.
+  `flight_x500_calibration(thrust_constant, torque_constant, motor_inertia,
+  drag_coefficient, inertia, pack_resistance, seed)`: plants those factors,
+  flies the identification flight, and returns fitted against planted, with
+  intervals and a held-out flight's errors. Simulation only.
 - `ping` — health check.
 
 ## Pitfalls & idioms (from consumer sessions)

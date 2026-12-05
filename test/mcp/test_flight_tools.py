@@ -13,6 +13,7 @@ import pytest
 from jaxterity.errors import JaxterityError
 from jaxterity.mcp.flight_tools import (
     FLIGHT_TOOLS,
+    flight_x500_calibration,
     flight_x500_hover_power,
     flight_x500_mission,
     flight_x500_response,
@@ -116,3 +117,32 @@ def test_the_mission_tool_takes_waypoints_and_a_gnss_dropout():
 def test_the_mission_tool_refuses_bad_requests(arguments, message):
     with pytest.raises(JaxterityError, match=message):
         flight_x500_mission(**{"duration_s": 1.0, **arguments})
+
+
+def test_the_calibration_tool_fits_what_it_planted():
+    out = flight_x500_calibration(
+        thrust_constant=0.95,
+        torque_constant=1.1,
+        motor_inertia=1.3,
+        drag_coefficient=1.5,
+        inertia=1.1,
+        pack_resistance=1.2,
+        seed=3,
+    )
+    assert json.loads(json.dumps(out)) == out  # plain JSON
+    assert len(out["parameters"]) == 8 and out["warnings"] == []
+    for name, row in out["parameters"].items():
+        assert row["fitted"] == pytest.approx(row["planted"], rel=0.03), name
+        low, high = row["interval95"]
+        assert low < row["fitted"] < high
+    nominal = out["parameters"]["inertia_xx"]["planted"] / 1.1
+    assert nominal == pytest.approx(0.02389094, rel=1e-6)
+    for error, value in out["held_out"]["fitted"].items():
+        assert value < out["held_out"]["nominal"][error], error
+    assert "no real vehicle" in out["vehicle"]
+    with pytest.raises(JaxterityError, match="drag_coefficient"):
+        flight_x500_calibration(drag_coefficient=3.0)
+    with pytest.raises(JaxterityError, match="inertia"):
+        flight_x500_calibration(inertia=float("nan"))
+    with pytest.raises(JaxterityError, match="seed"):
+        flight_x500_calibration(seed=-1)

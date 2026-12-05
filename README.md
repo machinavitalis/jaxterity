@@ -84,7 +84,10 @@ differentiable end to end.
   with ideal rotors or through motors, propellers and a battery, in wind with
   shear, turbulence and gusts, on the true state or on noisy sensors through a
   Kalman filter, and from take-off to landing under a flight manager with
-  battery, GNSS and geofence failsafes. Simulation only, on nominal values.
+  battery, GNSS and geofence failsafes. A recipe fits the vehicle's constants,
+  inertias and pack resistance from one identification flight, with a PX4 log
+  importer; it recovers planted values in simulation and has met no real
+  vehicle's data. Simulation only, on nominal and planted values.
 - **Zoo** — ready-to-run reference robots (cartpole, SO-100/SO-101 arm,
   Crazyflie, X500-class quadrotor driven by its rotor speeds, Unitree G1) with
   import + dynamics goldens.

@@ -49,14 +49,15 @@ jaxterity computation.
 
 One builder, `jaxterity.flight.quadrotor_system`, assembles the airframe,
 propulsion, battery, sensors, estimator, air, controller, flight manager and
-ground in one diagram. Simulation only, on nominal values; the mission numbers
-are illustrative defaults, not a product's. Both notebooks embed their outputs
-and run on a laptop CPU in about a minute.
+ground in one diagram. Simulation only, on nominal and planted values; the
+mission numbers are illustrative defaults, not a product's. The notebooks embed
+their outputs and run on a laptop CPU in about a minute each.
 
 | Tutorial | What it shows |
 |---|---|
 | [`quadrotor_part_1_mission_in_wind.ipynb`](quadrotor_part_1_mission_in_wind.ipynb) | **From the ground and back, in wind.** Assembly, a three-waypoint delivery-style flight on estimated state in a 5 m/s turbulent wind, the flight manager's record, tracking and estimation error, and the energy drawn from the pack. |
 | [`quadrotor_part_2_failures.ipynb`](quadrotor_part_2_failures.ipynb) | **Two failures that end on the ground.** A battery that crosses its reserve mid-mission returns and lands; a lost GNSS holds, then lands on dead reckoning, and shows how far that drifts. |
+| [`quadrotor_part_3_calibration.ipynb`](quadrotor_part_3_calibration.ipynb) | **Calibration from a flight, against planted truths.** The identification manoeuvres on a vehicle that differs from its model, the fit with its intervals set against the planted values, what is lost without a signal, and a held-out flight predicted by the nominal and the fitted model. |
 
 ## Calibration — method, then the real arm
 

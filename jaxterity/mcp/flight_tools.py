@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Jaxterity Authors
 
-"""MCP tools for flight: the X500 to a setpoint, its hover power, a mission.
+"""MCP tools for flight: the X500 to a setpoint, hover, mission, calibration.
 
 Each tool is pure JSON in and out. It answers by simulating the nominal X500
 entry (:mod:`jaxterity.flight`), not a calibrated vehicle, and says so in its
@@ -372,11 +372,169 @@ def flight_x500_mission(
     }
 
 
-FLIGHT_TOOLS = (flight_x500_response, flight_x500_hover_power, flight_x500_mission)
+#: The factors on nominal one call may plant: what the identification flight
+#: still flies, with room for the motors.
+_PLANT_RANGES = {
+    "thrust_constant": (0.9, 1.2),
+    "torque_constant": (0.8, 1.2),
+    "motor_inertia": (0.6, 1.6),
+    "drag_coefficient": (0.5, 2.5),
+    "inertia": (0.8, 1.25),
+    "pack_resistance": (0.5, 1.5),
+}
+
+
+def flight_x500_calibration(
+    thrust_constant: float = 0.92,
+    torque_constant: float = 1.10,
+    motor_inertia: float = 1.40,
+    drag_coefficient: float = 2.0,
+    inertia: float = 1.15,
+    pack_resistance: float = 1.30,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Plant values on the X500, fly the identification flight, and fit them.
+
+    All simulation: shows what the multirotor recipe recovers, from which a
+    real flight's numbers may differ. Not a calibration of any vehicle. Each
+    argument but ``seed`` multiplies a nominal value of the vehicle that flies;
+    the controllers keep the nominal ones. A call takes tens of seconds.
+
+    Args
+    ----
+    thrust_constant : float
+        In ``[0.9, 1.2]``.
+    torque_constant : float
+        In ``[0.8, 1.2]``.
+    motor_inertia : float
+        Rotating inertia of motor and propeller (the motor lag), ``[0.6, 1.6]``.
+    drag_coefficient : float
+        Rotor drag, ``[0.5, 2.5]``.
+    inertia : float
+        All three principal inertias, ``[0.8, 1.25]``.
+    pack_resistance : float
+        ``[0.5, 1.5]``.
+    seed : int
+        Seeds the sensor noise.
+
+    Returns
+    -------
+    dict
+        ``parameters``: per name ``planted``, ``fitted``, ``interval95`` and
+        ``unit``; ``warnings``; ``held_out``: the root-mean-square errors of the
+        ``nominal`` and ``fitted`` models on a second, different flight
+        (``position_m``, ``attitude_rad``, ``pack_voltage_v``,
+        ``rotor_speed_rad_s``); and ``vehicle``.
+
+    Examples
+    --------
+    >>> out = flight_x500_calibration()  # doctest: +SKIP
+    """
+    import jax
+
+    from ..calibrate.multirotor import (
+        multirotor_prediction_error,
+        simulate_identification_flight,
+    )
+    from ..flight import validation_plan, x500_airframe
+    from ..sysid import (
+        MULTIROTOR_PARAMETERS,
+        MultirotorRecipe,
+        SysidResult,
+        fitted_multirotor,
+    )
+    from ..zoo import x500
+
+    factors = {
+        "thrust_constant": thrust_constant,
+        "torque_constant": torque_constant,
+        "motor_inertia": motor_inertia,
+        "drag_coefficient": drag_coefficient,
+        "inertia": inertia,
+        "pack_resistance": pack_resistance,
+    }
+    for name, (low, high) in _PLANT_RANGES.items():
+        if not low <= factors[name] <= high:
+            raise JaxterityError(
+                f"{name} must be a factor in [{low}, {high}], got {factors[name]}."
+            )
+    if not 0 <= seed < 2**31:
+        raise JaxterityError(f"seed must be in [0, 2**31), got {seed}.")
+    airframe, unit, pack = x500_airframe(), x500.propulsion(), x500.battery()
+    nominal = {
+        "thrust_constant": float(np.mean(np.asarray(airframe.rotors.k_f))),
+        "torque_constant": float(np.mean(np.asarray(airframe.rotors.k_m))),
+        "motor_inertia": float(unit.inertia),
+        "drag_coefficient": float(airframe.drag_coefficient),
+        "inertia_xx": float(airframe.inertia[0]),
+        "inertia_yy": float(airframe.inertia[1]),
+        "inertia_zz": float(airframe.inertia[2]),
+        "pack_resistance": float(pack.resistance),
+    }
+    truth = {
+        name: value * factors["inertia" if name.startswith("inertia") else name]
+        for name, value in nominal.items()
+    }
+    plant = fitted_multirotor(SysidResult(fitted=truth), airframe, unit, pack)
+
+    def fly(key, **kwargs):
+        return simulate_identification_flight(
+            airframe,
+            unit,
+            pack,
+            plant=plant[0],
+            plant_propulsion=plant[1],
+            plant_battery=plant[2],
+            key=key,
+            **kwargs,
+        )
+
+    key = jax.random.PRNGKey(seed)
+    recipe = MultirotorRecipe(airframe, unit, pack)
+    result = recipe(fly(key), airframe.robot)
+    held = fly(jax.random.fold_in(key, 1), plan=validation_plan())
+
+    def errors(model):
+        found = multirotor_prediction_error(held, *model)
+        return {
+            "position_m": found.position,
+            "attitude_rad": found.attitude,
+            "pack_voltage_v": found.voltage,
+            "rotor_speed_rad_s": found.rotor_speed,
+        }
+
+    interval = result.interval(0.95)
+    assert interval is not None  # the recipe always gives variances
+    return {
+        "vehicle": "zoo x500 with planted values, simulated; no real vehicle",
+        "parameters": {
+            name: {
+                "planted": truth[name],
+                "fitted": float(value),
+                "interval95": list(interval[name]),
+                "unit": MULTIROTOR_PARAMETERS[name],
+            }
+            for name, value in result.fitted.items()
+        },
+        "warnings": list(result.warnings),
+        "held_out": {
+            "nominal": errors((airframe, unit, pack)),
+            "fitted": errors(fitted_multirotor(result, airframe, unit, pack)),
+        },
+    }
+
+
+FLIGHT_TOOLS = (
+    flight_x500_response,
+    flight_x500_hover_power,
+    flight_x500_mission,
+    flight_x500_calibration,
+)
 
 __all__ = [
     "flight_x500_response",
     "flight_x500_hover_power",
     "flight_x500_mission",
+    "flight_x500_calibration",
     "FLIGHT_TOOLS",
 ]

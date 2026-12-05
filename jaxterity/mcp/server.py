@@ -10,8 +10,9 @@ well, and so are the **oracle verbs** (``oracle_simulate_plan`` /
 ``oracle_what_if`` / ``oracle_identify_payload``) — the physics answers an
 LLM planner cannot get from language. ``flight_x500_response`` flies the zoo's
 X500 on its cascaded controller, ``flight_x500_hover_power`` reports its hover
-current and endurance, and ``flight_x500_mission`` flies it through a mission
-and returns the flight manager's record. Launch with ``jaxterity mcp serve``
+current and endurance, ``flight_x500_mission`` flies it through a mission and
+returns the flight manager's record, and ``flight_x500_calibration`` fits
+values planted on it from a simulated flight. Launch with ``jaxterity mcp serve``
 (stdio transport).
 
 ``fastmcp`` is an optional dependency (the ``[mcp]`` extra); importing this

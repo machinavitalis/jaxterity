@@ -1,0 +1,10 @@
+{
+  "thrust_constant": 7.86718479434382e-06,
+  "torque_constant": 1.5042416028910745e-07,
+  "motor_inertia": 4.907707854452327e-05,
+  "drag_coefficient": 0.00016203708144355003,
+  "inertia_xx": 0.02746948747785352,
+  "inertia_yy": 0.027505801064415983,
+  "inertia_zz": 0.05102747955346019,
+  "pack_resistance": 0.019419393797973077
+}
