@@ -90,9 +90,12 @@ from .propulsion import (
 )
 from .quadrotor import (
     Airframe,
+    CascadeBlocks,
     FlightBlocks,
     LoopRates,
+    add_cascade,
     quadrotor_diagram,
+    wire_cascade,
     x500_airframe,
 )
 from .system import QuadrotorSystem, quadrotor_system
@@ -118,6 +121,9 @@ __all__ = [
     "LoopRates",
     "FlightBlocks",
     "quadrotor_diagram",
+    "add_cascade",
+    "wire_cascade",
+    "CascadeBlocks",
     "PropulsionSpec",
     "PackSpec",
     "ElectricPropulsion",

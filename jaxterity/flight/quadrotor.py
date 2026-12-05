@@ -90,21 +90,70 @@ class FlightBlocks(NamedTuple):
     body: RobotBlock
 
 
-class _Cascade(NamedTuple):
-    """The cascade's blocks, before or after wiring."""
+class CascadeBlocks(NamedTuple):
+    """The blocks :func:`add_cascade` adds."""
 
-    position: PositionController
-    velocity: VelocityController
-    attitude: AttitudeController
-    rate: RateController
-    allocator: ControlAllocator
+    position: PositionController  #: outputs the velocity setpoint, world, m/s
+    velocity: VelocityController  #: output 1 is the collective thrust, N
+    attitude: AttitudeController  #: outputs the body-rate setpoint, rad/s
+    rate: RateController  #: outputs the body moment, N·m
+    allocator: ControlAllocator  #: output 0 is the rotor speed command, rad/s
 
 
-def _add_cascade(
-    builder, airframe, rates, position, velocity, attitude, rate
-) -> _Cascade:
-    """Add the four loops and the allocator to ``builder``."""
-    return _Cascade(
+def add_cascade(
+    builder,
+    airframe: Airframe,
+    *,
+    rates: LoopRates = LoopRates(),
+    position: dict | None = None,
+    velocity: dict | None = None,
+    attitude: dict | None = None,
+    rate: dict | None = None,
+) -> CascadeBlocks:
+    """Add the four loops and the allocator of the cascade to ``builder``.
+
+    Nothing is connected yet: :func:`wire_cascade` does that. The two steps are
+    apart so that a setpoint can come from a block that itself reads one of the
+    loops, as a flight manager reads the commanded thrust.
+    :func:`quadrotor_diagram` and :func:`~jaxterity.flight.quadrotor_system`
+    are built with these two.
+
+    Args
+    ----
+    builder : jaxonomy.DiagramBuilder
+        Receives the blocks.
+    airframe : Airframe
+        The loops are computed for its mass, inertia and rotors.
+    rates : LoopRates
+        Loop rates, Hz.
+    position, velocity, attitude, rate : dict or None
+        Further arguments of :class:`PositionController`,
+        :class:`VelocityController`, :class:`AttitudeController` and
+        :class:`RateController` (gains, bounds, ``reset_input``, ``name``).
+
+    Returns
+    -------
+    CascadeBlocks
+        ``allocator.output_ports[0]`` is the command to the rotors (rad/s per
+        rotor) and ``allocator.output_ports[1]`` its saturation flags.
+
+    Frame
+    -----
+    world and body.
+
+    Units
+    -----
+    SI.
+
+    Examples
+    --------
+    >>> import jaxonomy
+    >>> from jaxterity.flight import add_cascade, x500_airframe
+    >>> cascade = add_cascade(jaxonomy.DiagramBuilder(), x500_airframe())
+    >>> [p.name for p in cascade.allocator.output_ports]
+    ['speed_command', 'saturation', 'yaw_share']
+    """
+    return CascadeBlocks(
         position=builder.add(
             PositionController(rate_hz=rates.position, **(position or {}))
         ),
@@ -123,33 +172,85 @@ def _add_cascade(
     )
 
 
-def _wire_cascade(
-    builder, c: _Cascade, *, position_setpoint, yaw_setpoint, q, qd, rate_offset=None
-):
-    """Connect the loops to their setpoints and to the state they fly on.
+def wire_cascade(
+    builder,
+    cascade: CascadeBlocks,
+    *,
+    position_setpoint,
+    yaw_setpoint,
+    q,
+    qd,
+    rate_offset=None,
+) -> None:
+    """Connect a cascade's loops to each other, their setpoints and the state.
 
-    ``rate_offset`` is added to the attitude loop's body-rate setpoint.
+    Left for the caller: the command, ``cascade.allocator.output_ports[0]``, and
+    where ``reset_input`` was asked for, the ``reset`` inputs
+    (``cascade.velocity.input_ports[3]``, ``cascade.rate.input_ports[2]``).
+
+    Args
+    ----
+    builder : jaxonomy.DiagramBuilder
+        The one given to :func:`add_cascade`.
+    cascade : CascadeBlocks
+        From :func:`add_cascade`.
+    position_setpoint : OutputPort
+        World position to hold, ``(3,)``, m.
+    yaw_setpoint : OutputPort
+        Heading to hold, rad.
+    q, qd : OutputPort
+        The state to fly on, as a floating base's: ``q`` is position (m) and
+        quaternion ``(w, x, y, z)``, ``qd`` velocity (world, m/s) and body rate
+        (rad/s). The true state or an estimate.
+    rate_offset : OutputPort or None
+        A body rate added to the attitude loop's setpoint, ``(3,)``, rad/s,
+        through an ``Adder`` named ``rate_setpoint_with_offset``.
+
+    Frame
+    -----
+    world and body.
+
+    Units
+    -----
+    SI.
     """
-    rate_setpoint = c.attitude.output_ports[0]
+    rate_setpoint = cascade.attitude.output_ports[0]
     if rate_offset is not None:
         added = builder.add(Adder(2, name="rate_setpoint_with_offset"))
         builder.connect(rate_setpoint, added.input_ports[0])
         builder.connect(rate_offset, added.input_ports[1])
         rate_setpoint = added.output_ports[0]
     for source, destination in (
-        (position_setpoint, c.position.input_ports[0]),
-        (q, c.position.input_ports[1]),
-        (c.position.output_ports[0], c.velocity.input_ports[0]),
-        (qd, c.velocity.input_ports[1]),
-        (yaw_setpoint, c.velocity.input_ports[2]),
-        (c.velocity.output_ports[0], c.attitude.input_ports[0]),
-        (q, c.attitude.input_ports[1]),
-        (rate_setpoint, c.rate.input_ports[0]),
-        (qd, c.rate.input_ports[1]),
-        (c.velocity.output_ports[1], c.allocator.input_ports[0]),
-        (c.rate.output_ports[0], c.allocator.input_ports[1]),
+        (position_setpoint, cascade.position.input_ports[0]),
+        (q, cascade.position.input_ports[1]),
+        (cascade.position.output_ports[0], cascade.velocity.input_ports[0]),
+        (qd, cascade.velocity.input_ports[1]),
+        (yaw_setpoint, cascade.velocity.input_ports[2]),
+        (cascade.velocity.output_ports[0], cascade.attitude.input_ports[0]),
+        (q, cascade.attitude.input_ports[1]),
+        (rate_setpoint, cascade.rate.input_ports[0]),
+        (qd, cascade.rate.input_ports[1]),
+        (cascade.velocity.output_ports[1], cascade.allocator.input_ports[0]),
+        (cascade.rate.output_ports[0], cascade.allocator.input_ports[1]),
     ):
         builder.connect(source, destination)
+
+
+def _add_cascade(builder, airframe, rates, position, velocity, attitude, rate):
+    """:func:`add_cascade` under its earlier name and argument order."""
+    return add_cascade(
+        builder,
+        airframe,
+        rates=rates,
+        position=position,
+        velocity=velocity,
+        attitude=attitude,
+        rate=rate,
+    )
+
+
+#: :func:`wire_cascade` under its earlier name.
+_wire_cascade = wire_cascade
 
 
 def quadrotor_diagram(
@@ -225,7 +326,15 @@ def quadrotor_diagram(
     yaw_source = constant(yaw_setpoint, "yaw_setpoint")
     wind_source = constant(wind, "wind")
     disturbance = constant(force_in, "disturbance")
-    cascade = _add_cascade(builder, airframe, rates, position, velocity, attitude, rate)
+    cascade = add_cascade(
+        builder,
+        airframe,
+        rates=rates,
+        position=position,
+        velocity=velocity,
+        attitude=attitude,
+        rate=rate,
+    )
     blocks = FlightBlocks(
         position_setpoint=position_source,
         yaw_setpoint=yaw_source,
@@ -253,7 +362,7 @@ def quadrotor_diagram(
     total = builder.add(Adder(2, name="total_force"))
     q, qd = blocks.body.output_ports
 
-    _wire_cascade(
+    wire_cascade(
         builder,
         cascade,
         position_setpoint=blocks.position_setpoint.output_ports[0],
@@ -285,4 +394,7 @@ __all__ = [
     "LoopRates",
     "FlightBlocks",
     "quadrotor_diagram",
+    "CascadeBlocks",
+    "add_cascade",
+    "wire_cascade",
 ]

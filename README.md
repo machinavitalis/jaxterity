@@ -84,7 +84,8 @@ differentiable end to end.
   with ideal rotors or through motors, propellers and a battery, in wind with
   shear, turbulence and gusts, on the true state or on noisy sensors through a
   Kalman filter, and from take-off to landing under a flight manager with
-  battery, GNSS and geofence failsafes. A recipe fits the vehicle's constants,
+  battery, GNSS and geofence failsafes, and the cascade can be wired into your
+  own diagram. A recipe fits the vehicle's constants,
   inertias and pack resistance from one identification flight, with a PX4 log
   importer; it recovers planted values in simulation and has met no real
   vehicle's data. Simulation only, on nominal and planted values.

@@ -24,6 +24,9 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   (`zoo.crazyflie.rotor_dynamics`, `rotors`, `hover_rotor_speeds`), with
   thrust, torque and horizontal-drag coefficients from gym-pybullet-drones
   (MIT), in PX4's motor order.
+- **The flight cascade in your own diagram** (`flight.add_cascade`,
+  `wire_cascade`, `CascadeBlocks`): the four loops and the allocator that
+  `quadrotor_diagram` and `quadrotor_system` are built with.
 - **Electric propulsion for the quadrotor** (`jaxterity.flight`):
   `quadrotor_system` flies the cascade through speed controllers, motors and
   propellers on one battery (`ElectricPropulsion`, `PropulsionSpec`,

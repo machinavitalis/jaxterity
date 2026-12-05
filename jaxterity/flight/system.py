@@ -58,7 +58,7 @@ from .propulsion import (
     SpeedController,
     hover_point,
 )
-from .quadrotor import _G, Airframe, LoopRates, _add_cascade, _wire_cascade
+from .quadrotor import _G, Airframe, LoopRates, add_cascade, wire_cascade
 
 
 @dataclasses.dataclass(frozen=True)
@@ -330,7 +330,15 @@ def quadrotor_system(
     yaw_source = constant(yaw_setpoint, "yaw_setpoint")
     wind_source = None if isinstance(wind, Wind) else constant(wind, "wind")
     disturbance = constant(force_in, "disturbance")
-    cascade = _add_cascade(builder, airframe, rates, position, velocity, attitude, rate)
+    cascade = add_cascade(
+        builder,
+        airframe,
+        rates=rates,
+        position=position,
+        velocity=velocity,
+        attitude=attitude,
+        rate=rate,
+    )
     # Under a mission the flight starts disarmed, with the motors stopped.
     armed = mission is None
     esc = builder.add(
@@ -458,7 +466,7 @@ def quadrotor_system(
         builder.connect(q, ground.input_ports[0])
         builder.connect(qd, ground.input_ports[1])
         builder.connect(ground.output_ports[0], total.input_ports[2])
-    _wire_cascade(
+    wire_cascade(
         builder,
         cascade,
         position_setpoint=setpoint,

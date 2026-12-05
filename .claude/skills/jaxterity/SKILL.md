@@ -260,6 +260,15 @@ result = jaxonomy.simulate(
 `hover_point` and `hover_endurance` give the hover current and endurance without
 simulating.
 
+To place the vehicle's parts in your own `DiagramBuilder`, add the loops with
+`add_cascade(builder, airframe, rates=..., position=..., velocity=...,
+attitude=..., rate=...)` and connect them with `wire_cascade(builder, cascade,
+position_setpoint=..., yaw_setpoint=..., q=..., qd=...)`, each argument an
+output port. `cascade.allocator.output_ports[0]` is then the rotor speed
+command (rad/s), for a `SpeedController` or a `RotorDrive`; with
+`reset_input=True` also connect `cascade.velocity.input_ports[3]` and
+`cascade.rate.input_ports[2]`.
+
 Pass `wind=Wind(...)` for shear, Dryden turbulence and a gust (ground is world
 `z = 0`, so hover above it), and take each run's context from its key:
 
