@@ -322,7 +322,8 @@ for entry in system.transitions(result.context):
 ```
 
 The manager, guidance and ground are `system.manager`, `system.guidance` and
-`system.ground`. Simulation only.
+`system.ground`; the notebooks `examples/quadrotor_part_*.ipynb` walk through a
+mission in wind and two failures. Simulation only.
 
 ### Layered code-as-policies API
 

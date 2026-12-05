@@ -48,6 +48,10 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   geofence; `QuadrotorSystem.transitions(context)` gives every change with its
   instant and cause. MCP tool `flight_x500_mission`. `VelocityController` and
   `RateController` take `reset_input` to hold their integrators empty.
+- **Quadrotor tutorials** (`examples/quadrotor_part_1_mission_in_wind.ipynb`,
+  `quadrotor_part_2_failures.ipynb`): a mission in wind from assembly to
+  landing with its tracking error and energy, then a low battery and a lost
+  GNSS, each ending on the ground.
 - **A GNSS receiver and a barometric altimeter** (`sensors.GNSS`,
   `sensors.Barometer`): sampled, with seeded white noise and random-walk bias;
   GNSS adds latency and dropout windows that hold the last fix and clear

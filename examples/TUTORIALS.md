@@ -45,6 +45,19 @@ jaxterity computation.
 | [`tutorial_nanolerobot.ipynb`](tutorial_nanolerobot.ipynb) | SO-100 arm (LeRobot ecosystem) | **One calibrated model, sim → dataset → policy.** The calibrated MJX env is `jit`/`vmap`-able, exports to the open **LeRobotDataset** format, and a cloned policy closes the loop on the *same* model that deploys. | the arm sweeps through held-out goal poses under the cloned policy |
 | [`tutorial_rerun_streaming.ipynb`](tutorial_rerun_streaming.ipynb) | any robot (diagnostics) | **Robot-agnostic observability.** One FK-driven `RobotRerunLogger` streams 3D link transforms + a skeleton + per-joint signals for the arms, the quadrotor, *and* the humanoid — no per-robot drawing code. | the G1 runs a choreography with its signals inspected alongside |
 
+## The whole aircraft — a quadrotor mission
+
+One builder, `jaxterity.flight.quadrotor_system`, assembles the airframe,
+propulsion, battery, sensors, estimator, air, controller, flight manager and
+ground in one diagram. Simulation only, on nominal values; the mission numbers
+are illustrative defaults, not a product's. Both notebooks embed their outputs
+and run on a laptop CPU in about a minute.
+
+| Tutorial | What it shows |
+|---|---|
+| [`quadrotor_part_1_mission_in_wind.ipynb`](quadrotor_part_1_mission_in_wind.ipynb) | **From the ground and back, in wind.** Assembly, a three-waypoint delivery-style flight on estimated state in a 5 m/s turbulent wind, the flight manager's record, tracking and estimation error, and the energy drawn from the pack. |
+| [`quadrotor_part_2_failures.ipynb`](quadrotor_part_2_failures.ipynb) | **Two failures that end on the ground.** A battery that crosses its reserve mid-mission returns and lands; a lost GNSS holds, then lands on dead reckoning, and shows how far that drifts. |
+
 ## Calibration — method, then the real arm
 
 | Tutorial | What it shows |
