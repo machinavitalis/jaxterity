@@ -362,6 +362,31 @@ own signals, build `FlightEvents` and `flight_state_machine` with
 `link_input=True` / `terminate_input=True`: the new ports come after the others.
 The mode table is in `help(jaxterity.flight.mission)`.
 
+To study a flight many ways, build it once and set the conditions on a context:
+`system.with_conditions(context, wind_speed=..., wind_from=..., payload=...,
+soc=...)` returns a context with the wind's speed (m/s) and bearing (rad), the
+mass carried (kg, a point mass at the centre of mass) and the start charge
+changed, and it traces, so `vmap` and `grad` run over them. The turbulence and
+a gust follow the wind speed; setting the shear block's `speed` by hand does not
+move them. Build one context for the key, then set inside the function:
+
+```python
+context = system.context(jax.random.PRNGKey(0))      # not traceable: outside
+
+def landing_error(speed, payload, soc):
+    moved = system.with_conditions(
+        context, wind_speed=speed, payload=payload, soc=soc)
+    result = jaxonomy.simulate(system.diagram, moved, (0.0, 45.0), options=options)
+    return result.context[system.body.system_id].continuous_state[:2]
+
+errors = jax.jit(jax.vmap(landing_error))(speeds, payloads, charges)
+```
+
+The controllers stay designed for the bare airframe. A diagram of your own takes
+`set_wind(context, blocks, wind, ...)`, `set_soc(context, propulsion, soc)` and
+`set_flying_mass(context, body, mass, ground=..., truth=...)`; what is fixed at
+build, and a gradient across a mode change, are in `KNOWN_GAPS.md`.
+
 #### Calibrating a multirotor from its flight
 
 `sysid.MultirotorRecipe(airframe, propulsion, battery)` is a sysid recipe,

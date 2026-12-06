@@ -33,6 +33,12 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   `Mode.TERMINATED`): rotors commanded to zero at the manager's next sample,
   never re-armed. By hand: `link_input` and `terminate_input` of
   `FlightEvents` and `flight_state_machine`.
+- **One built flight, many conditions** (`QuadrotorSystem.with_conditions`,
+  `flight.set_wind`, `set_soc`, `set_flying_mass`): the wind's speed and
+  direction (the turbulence and a default gust follow), a payload's mass and
+  the start charge are set on a context, so one `quadrotor_system` flies under
+  `vmap` and has gradients with respect to them. Flights that set none are
+  unchanged.
 - **The flight cascade in your own diagram** (`flight.add_cascade`,
   `wire_cascade`, `CascadeBlocks`): the four loops and the allocator that
   `quadrotor_diagram` and `quadrotor_system` are built with.

@@ -41,8 +41,9 @@ from jaxonomy.library import Adder, Clock, Constant, isa_density
 from ..errors import JaxterityError
 from ..robot.block import RobotBlock
 from ._units import declare_units
+from ._values import require
 from .blocks import RotorForce
-from .environment import AirData, Wind, add_wind, seed_turbulence
+from .environment import AirData, Wind, add_wind, seed_turbulence, set_wind
 from .excitation import ExcitationSource, ManoeuvrePlan
 from .mission import (
     Arming,
@@ -61,6 +62,7 @@ from .propulsion import (
     PropulsionSpec,
     SpeedController,
     hover_point,
+    set_soc,
 )
 from .quadrotor import _G, Airframe, LoopRates, add_cascade, wire_cascade
 
@@ -133,6 +135,66 @@ def _scripted(link_dropouts, terminate_at, mission):
     return windows, at
 
 
+def set_flying_mass(context, body: RobotBlock, mass, *, ground=None, truth=None):
+    """``context`` with a flying body of ``mass``.
+
+    Sets what the body's mass means to every block that holds it: the body's own
+    ``<link>.mass`` parameter (its inertia and centre of mass stay, so the
+    extra is a point mass at the centre of mass); the ground's spring and
+    dampers, which are sized to the vehicle's weight (``ground``); and the mass
+    the sensors' truth divides the force by to read a specific force
+    (``truth``). The controllers, the estimator and the flight manager are
+    designed for the bare airframe and stay so. Traceable.
+
+    Args
+    ----
+    context : jaxonomy context
+        Of the diagram that holds the blocks.
+    body : RobotBlock
+        The floating body: a robot of one link.
+    mass : float
+        The flying body's whole mass, kg.
+    ground : GroundContact or None
+        The ground under the body, if there is one.
+    truth : SensorTruth or None
+        The sensors' truth block, if the controllers fly on sensors.
+
+    Raises
+    ------
+    JaxterityError
+        If the robot has more than one link, or a concrete ``mass`` is not
+        finite and positive.
+
+    Frame
+    -----
+    body.
+
+    Units
+    -----
+    kg.
+    """
+    links = body.robot.links
+    if len(links) != 1:
+        raise JaxterityError(
+            f"set_flying_mass: the body must be a robot of one link, got {len(links)}."
+        )
+    require(
+        "set_flying_mass: mass",
+        mass,
+        lambda v: np.isfinite(v) & (v > 0.0),
+        "finite and > 0",
+    )
+    value = jnp.asarray(mass, dtype=float)
+    leaf = context[body.system_id].with_parameters({f"{links[0].name}.mass": value})
+    context = context.with_subcontext(body.system_id, leaf)
+    if ground is not None:
+        context = ground.with_mass(context, value)
+    if truth is not None:
+        leaf = context[truth.system_id].with_parameters({"mass": value})
+        context = context.with_subcontext(truth.system_id, leaf)
+    return context
+
+
 @dataclasses.dataclass(frozen=True)
 class QuadrotorSystem:
     """A built :func:`quadrotor_system`: the diagram and its blocks.
@@ -176,6 +238,9 @@ class QuadrotorSystem:
     #: The scripted link and termination, with ``link_dropouts`` or
     #: ``terminate_at``: parameters of the same names, s.
     commands: Any = None
+    plant: Airframe | None = None  #: the aircraft that flies
+    wind_blocks: Any = None  #: the :class:`WindBlocks`, with a ``Wind``
+    wind_setting: Wind | None = None  #: the ``Wind`` they were built from
 
     def context(self, key=None):
         """A context at the initial condition the system was built with.
@@ -200,6 +265,99 @@ class QuadrotorSystem:
             context = seed_turbulence(context, self.turbulence, key)
         if self.navigation is not None:
             context = seed_sensors(context, self.navigation, key)
+        return context
+
+    def with_conditions(
+        self, context, *, wind_speed=None, wind_from=None, payload=None, soc=None
+    ):
+        """``context`` with the conditions a study varies set, nothing rebuilt.
+
+        Every argument may be traced, so one built system flies many flights
+        under ``jax.vmap`` and has a gradient with respect to them under
+        ``jax.grad``. A flight without a mode change, as a hover is, has a
+        smooth outcome in them; across a change of mode the module documents
+        gradients as unsound. The context keeps its random streams
+        (:meth:`context`'s ``key``): stack contexts of different keys to vary
+        those.
+
+        What stays as built: the turbulence's nominal height and sample time,
+        the shear law and what the checks at build were made against (the
+        pack's ability to hover the airframe at its charge, the controllers'
+        design mass); a payload the rotors cannot lift, or a charge that cannot
+        hover the airframe, is flown, not refused.
+
+        Args
+        ----
+        context : jaxonomy context
+            Of this system's diagram.
+        wind_speed : float or None
+            Steady wind speed at the ``Wind``'s reference height, m/s, with the
+            turbulence and any gust that follow it (:func:`set_wind`).
+        wind_from : float or None
+            Compass bearing the wind comes from, rad clockwise from north.
+        payload : float or None
+            Mass carried, kg: a point mass at the centre of mass, added to the
+            flying body's own (:func:`set_flying_mass`). 0 is the body as built.
+        soc : float or None
+            Start charge, in ``[0, 1]`` (:func:`~jaxterity.flight.set_soc`).
+
+        Returns
+        -------
+        context
+            Equal to the input where nothing is given.
+
+        Raises
+        ------
+        JaxterityError
+            If a wind is given and the system was built with a constant wind
+            vector; if ``soc`` is given and the system was built with
+            ``network=True``; or a concrete value is out of range.
+
+        Frame
+        -----
+        world.
+
+        Units
+        -----
+        m/s, rad, kg, state of charge.
+        """
+        if wind_speed is not None or wind_from is not None:
+            if self.wind_blocks is None:
+                raise JaxterityError(
+                    "with_conditions: this system was built with a constant wind "
+                    "vector, which has no speed or direction to vary. Fix: build "
+                    "it with a Wind."
+                )
+            context = set_wind(
+                context,
+                self.wind_blocks,
+                self.wind_setting,
+                speed=wind_speed,
+                from_direction=wind_from,
+            )
+        if payload is not None:
+            require(
+                "with_conditions: payload",
+                payload,
+                lambda v: np.isfinite(v) & (v >= 0.0),
+                "finite and >= 0",
+            )
+            truth = None if self.navigation is None else self.navigation.truth
+            context = set_flying_mass(
+                context,
+                self.body,
+                self.plant.mass + jnp.asarray(payload, dtype=float),
+                ground=self.ground,
+                truth=truth,
+            )
+        if soc is not None:
+            if not isinstance(self.propulsion, ElectricPropulsion):
+                raise JaxterityError(
+                    "with_conditions: the compiled propulsion network (network="
+                    "True) fixes its start charge when it is compiled. Fix: build "
+                    "it at the charge, or use network=False."
+                )
+            context = set_soc(context, self.propulsion, soc)
         return context
 
     def transitions(self, context) -> list[Transition]:
@@ -285,11 +443,13 @@ def quadrotor_system(
         Initial ``[p, quat]`` and ``[v, ω]`` (default: level, at the origin, at
         rest).
     soc0 : float
-        Initial state of charge.
+        Initial state of charge. A context can start at another:
+        :meth:`QuadrotorSystem.with_conditions`.
     wind : array-like ``(3,)`` or Wind
         A constant velocity of the air, world, m/s, or a
         :class:`~jaxterity.flight.Wind` setting (shear above the ground at
-        ``z = 0``, turbulence, gust).
+        ``z = 0``, turbulence, gust). A context can set the speed and the
+        direction of a ``Wind``: :meth:`QuadrotorSystem.with_conditions`.
     external_force : array-like ``(3,)``
         A constant force on the centre of mass, world, N.
     field_elevation : float
@@ -308,6 +468,8 @@ def quadrotor_system(
         The aircraft that flies, when it is not the one the controllers and the
         estimator were designed for (``airframe``): its body, rotors, drag and
         mass.
+        A context can carry a payload on top of its mass:
+        :meth:`QuadrotorSystem.with_conditions`.
     plant_propulsion, plant_battery : PropulsionSpec, PackSpec or None
         Likewise the motors, propellers and pack that fly.
     excitation : ManoeuvrePlan or None
@@ -489,9 +651,10 @@ def quadrotor_system(
             q0=q0,
             qd0=qd0,
         )
-    turbulence = gust = None
+    turbulence = gust = wind_blocks = None
     if wind_source is None:
-        wind_source, turbulence, gust = add_wind(builder, wind, q)
+        wind_blocks = add_wind(builder, wind, q)
+        wind_source, turbulence, gust = wind_blocks
 
     seen_q, seen_qd = (
         (q, qd) if navigation is None else (navigation.estimate.output_ports)
@@ -636,7 +799,10 @@ def quadrotor_system(
         ground=ground,
         excitation=source,
         commands=commands,
+        plant=flies,
+        wind_blocks=wind_blocks,
+        wind_setting=wind if wind_blocks is not None else None,
     )
 
 
-__all__ = ["quadrotor_system", "QuadrotorSystem"]
+__all__ = ["quadrotor_system", "QuadrotorSystem", "set_flying_mass"]

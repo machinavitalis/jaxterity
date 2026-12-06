@@ -18,6 +18,11 @@ vehicle's height (``jaxonomy.library.isa_density``).
 Jaxonomy gives wind in an east-north-up frame; the airframe's world is x north,
 y west, z up. :func:`enu_to_world` is the one place that converts.
 
+The speed and direction are dynamic parameters, but the turbulence's
+intensities and airspeed and a gust's default bearing and airspeed are derived
+from them when the blocks are built: :func:`set_wind` derives them again for a
+context, so one built diagram flies many winds.
+
 Not modelled: the gust field's variation over the airframe, turbulence that
 changes with the vehicle's height or airspeed, thermals, terrain.
 
@@ -52,6 +57,7 @@ from jaxonomy.library import (
 from ..errors import JaxterityError
 from ..sensors._noise import block_key
 from ._units import declare_units
+from ._values import require
 
 #: 20 ft: the height at which MIL-F-8785C names the low-altitude wind, m.
 _TWENTY_FEET = 6.096
@@ -517,6 +523,128 @@ def add_wind(builder, wind: Wind, q) -> WindBlocks:
     return WindBlocks(mix, turbulence, gust)
 
 
+def _steady_speed(height, speed, shear, direction, law):
+    """Speed of the steady wind at ``height``, from the shear law, m/s."""
+    return jnp.linalg.norm(
+        wind_shear(
+            height,
+            speed,
+            shear["reference_height"],
+            direction,
+            law,
+            shear["exponent"],
+            shear["roughness_length"],
+        )
+    )
+
+
+def set_wind(
+    context, blocks: WindBlocks, wind: Wind, *, speed=None, from_direction=None
+):
+    """``context`` with the wind's speed and direction changed.
+
+    One call sets what the speed and direction mean to every block built by
+    :func:`add_wind`, so one built diagram flies any wind: the steady wind's
+    ``speed`` and ``from_direction``; the Dryden turbulence's intensities and
+    airspeed, which :func:`turbulence_parameters` takes from the speed at the
+    heights the setting names; and, when the gust names no bearing or airspeed
+    of its own, the gust's, which then follow the steady wind. The turbulence's
+    lengths depend on its nominal height alone and stay. The result is
+    traceable, so ``jax.vmap`` and ``jax.grad`` run over ``speed`` and
+    ``from_direction``.
+
+    The turbulence and the gust are the diagram's, not the shear's: setting
+    the shear block's ``speed`` or ``from_direction`` parameter by itself
+    leaves them at the values they were built with.
+
+    Args
+    ----
+    context : jaxonomy context
+        Of the diagram that holds the blocks.
+    blocks : WindBlocks
+        From :func:`add_wind` (``system.wind_blocks`` of a
+        :func:`~jaxterity.flight.quadrotor_system` built with a :class:`Wind`).
+    wind : Wind
+        The setting the blocks were built from: it names the height the
+        turbulence is taken at and which of the gust's bearing and airspeed
+        follow the steady wind.
+    speed : float or None
+        Steady wind speed at the setting's ``reference_height``, m/s; None
+        keeps the context's.
+    from_direction : float or None
+        Compass bearing the wind comes from, rad clockwise from north; None
+        keeps the context's.
+
+    Returns
+    -------
+    context
+        Equal to the input where nothing is given. For a concrete ``speed`` the
+        turbulence's values agree with those of a diagram built at that speed to
+        rounding (some 1e-14 of their value), not bit for bit.
+
+    Raises
+    ------
+    JaxterityError
+        If a concrete ``speed`` is negative or not finite, a concrete
+        ``from_direction`` is not finite, or the blocks hold a gust that ``wind``
+        does not describe.
+
+    Frame
+    -----
+    world.
+
+    Units
+    -----
+    m/s, rad.
+    """
+    if speed is None and from_direction is None:
+        return context
+    require(
+        "set_wind: speed",
+        speed,
+        lambda v: np.isfinite(v) & (v >= 0.0),
+        "finite and >= 0",
+    )
+    require("set_wind: from_direction", from_direction, np.isfinite, "finite")
+    mix = blocks.wind
+    shear = context[mix.system_id].parameters
+    speed = shear["speed"] if speed is None else jnp.asarray(speed, dtype=float)
+    direction = (
+        shear["from_direction"]
+        if from_direction is None
+        else jnp.asarray(from_direction, dtype=float)
+    )
+    updates: dict = {mix: {"speed": speed, "from_direction": direction}}
+    airspeed = jnp.maximum(
+        _steady_speed(wind.nominal_height, speed, shear, direction, mix._law),
+        _MIN_AIRSPEED,
+    )
+    if blocks.turbulence is not None:
+        built = dryden_low_altitude(
+            wind.nominal_height,
+            _steady_speed(_TWENTY_FEET, speed, shear, direction, mix._law),
+        )
+        updates[blocks.turbulence] = {
+            "airspeed": airspeed,
+            **{k: built[k] for k in ("sigma_u", "sigma_v", "sigma_w")},
+        }
+    if blocks.gust is not None:
+        own = wind.gust
+        if own is None:
+            raise JaxterityError(
+                "set_wind: the blocks hold a gust and this Wind setting has none. "
+                "Fix: the Wind the blocks were built from."
+            )
+        if own.from_direction is None:
+            updates[mix]["gust_from_direction"] = direction
+        if own.airspeed is None:
+            updates[blocks.gust] = {"airspeed": airspeed}
+    for block, values in updates.items():
+        leaf = context[block.system_id].with_parameters(values)
+        context = context.with_subcontext(block.system_id, leaf)
+    return context
+
+
 def seed_turbulence(context, turbulence, key=None):
     """``context`` with the turbulence started from the run's ``key``.
 
@@ -605,5 +733,6 @@ __all__ = [
     "add_wind",
     "enu_to_world",
     "seed_turbulence",
+    "set_wind",
     "turbulence_parameters",
 ]

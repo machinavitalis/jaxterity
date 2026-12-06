@@ -36,6 +36,7 @@ from .environment import (
     frd_to_body,
     ned_to_world,
     px4_attitude_to_world,
+    set_wind,
     turbulence_parameters,
 )
 from .excitation import (
@@ -87,6 +88,7 @@ from .propulsion import (
     propeller_thrust,
     propeller_torque,
     propulsion_derivative,
+    set_soc,
     solve_circuit,
 )
 from .quadrotor import (
@@ -99,7 +101,7 @@ from .quadrotor import (
     wire_cascade,
     x500_airframe,
 )
-from .system import QuadrotorSystem, quadrotor_system
+from .system import QuadrotorSystem, quadrotor_system, set_flying_mass
 
 __all__ = [
     "PositionController",
@@ -128,6 +130,7 @@ __all__ = [
     "PropulsionSpec",
     "PackSpec",
     "ElectricPropulsion",
+    "set_soc",
     "SpeedController",
     "Circuit",
     "solve_circuit",
@@ -152,6 +155,7 @@ __all__ = [
     "identification_plan",
     "validation_plan",
     "turbulence_parameters",
+    "set_wind",
     "SensorSettings",
     "SampledNoise",
     "NavigationBlocks",
@@ -168,4 +172,5 @@ __all__ = [
     "TransitionLog",
     "quadrotor_system",
     "QuadrotorSystem",
+    "set_flying_mass",
 ]

@@ -62,6 +62,7 @@ from jaxonomy.framework.leaf_system import LeafSystem
 
 from ..errors import JaxterityError
 from ._units import declare_units
+from ._values import require
 
 #: Air density of the standard atmosphere at sea level, kg/m³.
 SEA_LEVEL_DENSITY = 1.225
@@ -762,6 +763,55 @@ class ElectricPropulsion(_Powered):
         return self._circuit(state, duty, params).motor_current
 
 
+def set_soc(context, propulsion: ElectricPropulsion, soc):
+    """``context`` with the pack at charge ``soc``.
+
+    The start charge of a built :class:`ElectricPropulsion` is a state of its
+    context, not a constructor argument only: this sets it, and the polarisation
+    voltage stays at its start, 0. The result is traceable, so ``jax.vmap`` and
+    ``jax.grad`` run over ``soc``.
+
+    What was fixed when the block was built stays: the shaft speeds and the
+    speed controller's duty a flight starts armed with, which are those of a
+    hover at the charge it was built for. A flight that starts disarmed, as under
+    a mission, has none, and flies as a diagram built at ``soc`` does, bit for
+    bit.
+
+    Args
+    ----
+    context : jaxonomy context
+        Of the diagram that holds ``propulsion``.
+    propulsion : ElectricPropulsion
+        The block.
+    soc : float
+        State of charge, in ``[0, 1]`` (checked when it is concrete).
+
+    Raises
+    ------
+    JaxterityError
+        If a concrete ``soc`` is outside ``[0, 1]``.
+
+    Frame
+    -----
+    n/a.
+
+    Units
+    -----
+    state of charge, 1.
+    """
+    require(
+        "set_soc: soc",
+        soc,
+        lambda v: np.isfinite(v) & (v >= 0.0) & (v <= 1.0),
+        "in [0, 1]",
+    )
+    block = context[propulsion.system_id]
+    state = block.continuous_state.at[propulsion.n_units].set(_array(soc))
+    return context.with_subcontext(
+        propulsion.system_id, block.with_continuous_state(state)
+    )
+
+
 class SpeedController(_Powered):
     """Speed commands to duty ratios: a feed-forward map and a proportional loop.
 
@@ -871,5 +921,6 @@ __all__ = [
     "hover_point",
     "hover_endurance",
     "ElectricPropulsion",
+    "set_soc",
     "SpeedController",
 ]

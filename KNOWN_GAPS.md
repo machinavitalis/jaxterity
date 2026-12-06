@@ -160,8 +160,9 @@ Each entry has the same shape:
 - **What it is not**: a wind load on the airframe beyond rotor drag — there is
   no body drag, no side force or moment from the airframe, and thrust does not
   depend on inflow. The turbulence's scale lengths, intensities and airspeed are
-  taken once, at a nominal height and the steady wind speed there; they do not
-  follow the vehicle. Every rotor sees the same air. No terrain, thermals or
+  taken at a nominal height and the steady wind speed there; they do not follow
+  the vehicle, and a context takes them from a new speed only through
+  `set_wind` (see "Many flights from one build"). Every rotor sees the same air. No terrain, thermals or
   measured wind. Turbulence is seeded through `QuadrotorSystem.context(key)`, one
   context per run, so the key itself cannot be traced or swept inside `jit`.
 - **Workaround**: build contexts for the keys up front and stack them to `vmap`.
@@ -222,7 +223,7 @@ Each entry has the same shape:
   brakes the propellers and returns current to the pack. The ground is a spring and damper under the centre of mass with a
   levelling torque, only at world `z = 0`, where a mission must start: no landing gear, contact points,
   friction cone or tipping. The accelerometer's truth divides by its own mass
-  parameter, which must be changed together with the body's. A context cannot
+  parameter, which `set_flying_mass` changes with the body's. A context cannot
   be built inside a traced function (Jaxonomy's filter keeps what it saw), so
   build contexts first and set parameters inside.
 - **Gradients**: they are derivatives with the instants of every change and
@@ -232,6 +233,37 @@ Each entry has the same shape:
   three times the derivative. Do not tune across mode changes by gradient.
 - **Workaround**: tune on a segment without a change, and judge missions by
   sampling.
+
+### Many flights from one build
+
+- **Area**: `jaxterity/flight/system.py` (`QuadrotorSystem.with_conditions`,
+  `set_flying_mass`), `environment.py` (`set_wind`), `propulsion.py`
+  (`set_soc`)
+- **Status**: partial
+- **What works**: the wind's speed and direction, a payload's mass and the
+  start charge are values of a context, traceable, so one built system flies
+  under `vmap` over any of them and has forward- and reverse-mode gradients
+  with respect to them on a flight without a mode change.
+- **What it is not**: a context's other values. What the build fixes stays: the
+  turbulence's nominal height and sample time, the shear law, and the Dryden
+  lengths, which follow the height alone; the random streams, which come from
+  the context's key (stack contexts to vary them); and every check made at
+  build, so a payload the rotors cannot lift, or a charge that cannot hover the
+  airframe, is flown and not refused. The payload is a point mass at the centre
+  of mass: it adds mass and no inertia, offset or swing. The controllers, the
+  estimator and the manager are designed for the bare airframe and stay so, so
+  a heavy payload shows their mismatch. The ground's spring is sized to the
+  flying mass, which keeps its sink. A flight built armed, with no mission,
+  starts its shafts and speed controller at a hover at the charge it was built
+  for, so another charge on its context differs from the flight built for it by
+  the settling of that. The compiled propulsion network (`network=True`) fixes
+  its charge when it is compiled, and a constant wind vector has no speed or
+  direction to set. A wind set on a context is not guaranteed to match the
+  flight built for it bit for bit, since the turbulence's parameters are
+  derived again in traced arithmetic (they agree to 1e-9 in the tests); a
+  payload and a charge are. A gradient across a mode change is as unsound as
+  ever (see "Flight manager and ground").
+- **Workaround**: build another system for what a context cannot hold.
 
 ### Multirotor calibration
 

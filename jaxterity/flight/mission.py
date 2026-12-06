@@ -910,6 +910,12 @@ class Arming(LeafSystem):
         return state.discrete_state[0] <= 0.0  # until the ramp has begun
 
 
+def _spring(mass, sink, damping_ratio, sqrt):
+    """Stiffness and damping of a ground that lets ``mass`` sink ``sink``."""
+    stiffness = mass * _G / sink
+    return stiffness, 2.0 * damping_ratio * sqrt(stiffness * mass)
+
+
 class GroundContact(LeafSystem):
     """A flat ground at ``z = 0`` under the vehicle.
 
@@ -954,8 +960,8 @@ class GroundContact(LeafSystem):
         name: str = "ground",
     ):
         super().__init__(name=name)
-        stiffness = mass * _G / sink
-        damping = 2.0 * damping_ratio * np.sqrt(stiffness * mass)
+        self._sink, self._damping_ratio = sink, damping_ratio
+        stiffness, damping = _spring(mass, sink, damping_ratio, np.sqrt)
         natural = np.sqrt(stiffness / mass)
         inertia = np.asarray(inertia, dtype=float)
         for parameter, value in (
@@ -979,6 +985,35 @@ class GroundContact(LeafSystem):
                 "rotation_damping": "N*m*s",
             },
         )
+
+    def with_mass(self, context, mass):
+        """``context`` with the spring and dampers of a vehicle of ``mass``.
+
+        The stiffness and the damping of the vertical motion and of sliding are
+        those a block built for ``mass`` has, with the same ``sink`` and
+        ``damping_ratio``. The torque that levels and damps the body depends on
+        the inertia alone and stays. Traceable.
+
+        Args
+        ----
+        context : jaxonomy context
+            Of the diagram that holds this block.
+        mass : float
+            The vehicle's, kg.
+
+        Frame
+        -----
+        n/a.
+
+        Units
+        -----
+        kg.
+        """
+        stiffness, damping = _spring(mass, self._sink, self._damping_ratio, jnp.sqrt)
+        leaf = context[self.system_id].with_parameters(
+            {"stiffness": stiffness, "damping": damping, "sliding_damping": damping}
+        )
+        return context.with_subcontext(self.system_id, leaf)
 
     def _force(self, time, state, q, qd, **params):
         depth = -q[2]
