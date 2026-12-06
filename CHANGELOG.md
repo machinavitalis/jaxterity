@@ -24,6 +24,15 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   (`zoo.crazyflie.rotor_dynamics`, `rotors`, `hover_rotor_speeds`), with
   thrust, torque and horizontal-drag coefficients from gym-pybullet-drones
   (MIT), in PX4's motor order.
+- **A command link the flight manager can lose** (`Mission.link_loss_after`,
+  `link_loss_action`, `flight.LinkLossAction`): PX4's data-link-loss failsafe
+  (hold, return, land or terminate), scripted with
+  `quadrotor_system(link_dropouts=...)`. `Mode`, `Cause` and the blocks' ports
+  are appended to; flights without a link are unchanged.
+- **Flight termination** (`quadrotor_system(terminate_at=...)`,
+  `Mode.TERMINATED`): rotors commanded to zero at the manager's next sample,
+  never re-armed. By hand: `link_input` and `terminate_input` of
+  `FlightEvents` and `flight_state_machine`.
 - **The flight cascade in your own diagram** (`flight.add_cascade`,
   `wire_cascade`, `CascadeBlocks`): the four loops and the allocator that
   `quadrotor_diagram` and `quadrotor_system` are built with.

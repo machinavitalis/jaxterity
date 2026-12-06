@@ -28,15 +28,19 @@ SI.
 from __future__ import annotations
 
 import dataclasses
+import math
 from typing import Any
 
 import jax.numpy as jnp
 import jaxonomy
 import numpy as np
+from jaxonomy.framework.dependency_graph import DependencyTicket
+from jaxonomy.framework.leaf_system import LeafSystem
 from jaxonomy.library import Adder, Clock, Constant, isa_density
 
 from ..errors import JaxterityError
 from ..robot.block import RobotBlock
+from ._units import declare_units
 from .blocks import RotorForce
 from .environment import AirData, Wind, add_wind, seed_turbulence
 from .excitation import ExcitationSource, ManoeuvrePlan
@@ -59,6 +63,74 @@ from .propulsion import (
     hover_point,
 )
 from .quadrotor import _G, Airframe, LoopRates, add_cascade, wire_cascade
+
+
+class _ScriptedCommands(LeafSystem):
+    """A command link and a termination command as functions of time.
+
+    Outputs ``link_valid`` (0 inside a dropout window) and ``terminate`` (from
+    ``terminate_at`` on); parameters ``link_dropouts`` ``(n, 2)`` and
+    ``terminate_at``, s.
+    """
+
+    def __init__(self, link_dropouts, terminate_at, *, name: str = "commands"):
+        super().__init__(name=name)
+        windows = np.asarray(link_dropouts, dtype=float).reshape(-1, 2)
+        self.declare_dynamic_parameter("link_dropouts", jnp.asarray(windows))
+        self.declare_dynamic_parameter(
+            "terminate_at", jnp.asarray(terminate_at, dtype=float)
+        )
+        for output, calc, value in (
+            ("link_valid", self._link, 1.0),
+            ("terminate", self._terminate, False),
+        ):
+            self.declare_output_port(
+                calc,
+                name=output,
+                requires_inputs=False,
+                prerequisites_of_calc=[DependencyTicket.time],
+                default_value=jnp.asarray(value),
+            )
+        declare_units(
+            self,
+            outputs={"link_valid": "1", "terminate": "1"},
+            parameters={"link_dropouts": "s", "terminate_at": "s"},
+        )
+
+    def _link(self, time, state, **params):
+        windows = params["link_dropouts"]
+        lost = jnp.any((time >= windows[:, 0]) & (time < windows[:, 1]))
+        return jnp.where(lost, 0.0, 1.0)
+
+    def _terminate(self, time, state, **params):
+        return time >= params["terminate_at"]
+
+
+def _scripted(link_dropouts, terminate_at, mission):
+    """The two scripted arguments of :func:`quadrotor_system`, checked."""
+    if link_dropouts is None and terminate_at is None:
+        return None
+    if mission is None:
+        raise JaxterityError(
+            "quadrotor_system: link_dropouts and terminate_at act through the "
+            "flight manager. Fix: give a mission."
+        )
+    refused = JaxterityError(
+        "quadrotor_system: link_dropouts must be (start, end) windows with "
+        f"0 <= start < end, got {link_dropouts}."
+    )
+    try:
+        windows = [(float(a), float(b)) for a, b in (link_dropouts or ())]
+    except (TypeError, ValueError):
+        raise refused from None
+    if not all(0.0 <= a < b for a, b in windows):
+        raise refused
+    at = math.inf if terminate_at is None else float(terminate_at)
+    if not at >= 0.0:
+        raise JaxterityError(
+            f"quadrotor_system: terminate_at must be >= 0, got {terminate_at}."
+        )
+    return windows, at
 
 
 @dataclasses.dataclass(frozen=True)
@@ -101,6 +173,9 @@ class QuadrotorSystem:
     log: Any = None  #: TransitionLog
     ground: Any = None  #: GroundContact
     excitation: Any = None  #: ExcitationSource
+    #: The scripted link and termination, with ``link_dropouts`` or
+    #: ``terminate_at``: parameters of the same names, s.
+    commands: Any = None
 
     def context(self, key=None):
         """A context at the initial condition the system was built with.
@@ -179,6 +254,8 @@ def quadrotor_system(
     rate: dict | None = None,
     speed_controller: dict | None = None,
     network: bool = False,
+    link_dropouts=None,
+    terminate_at: float | None = None,
 ) -> QuadrotorSystem:
     """Assemble an electric quadrotor and the cascade flying it.
 
@@ -247,6 +324,18 @@ def quadrotor_system(
         (:func:`~jaxterity.physics.add_propulsion_network`) instead of the
         averaged block. The system is then stiff: use the ``bdf`` solver, and
         expect it to run far slower than real time.
+    link_dropouts : sequence of ``(start, end)`` or None
+        Windows, s, in which the command link is lost; the manager acts on a
+        loss as the mission's ``link_loss_after`` and ``link_loss_action`` say.
+        None wires no link: it is present for ever. Needs a mission.
+    terminate_at : float or None
+        When the flight is terminated, s: the manager stops the rotors at its
+        next sample and never arms again. None wires no termination. Needs a
+        mission. Both are scripted by ``system.commands``, whose parameters
+        ``link_dropouts`` and ``terminate_at`` can be set per context
+        (``terminate_at=float("inf")`` wires one that never comes). A caller
+        with its own signals builds from :class:`~jaxterity.flight.FlightEvents`
+        and :func:`~jaxterity.flight.flight_state_machine`.
 
     Returns
     -------
@@ -256,8 +345,9 @@ def quadrotor_system(
     Raises
     ------
     JaxterityError
-        If the pack cannot hover the airframe at ``soc0``, or a mission is given
-        with a ``q0`` that is not on the ground.
+        If the pack cannot hover the airframe at ``soc0``; a mission is given
+        with a ``q0`` that is not on the ground; ``link_dropouts`` or
+        ``terminate_at`` is given without a mission, or out of range.
 
     Frame
     -----
@@ -291,6 +381,7 @@ def quadrotor_system(
             "quadrotor_system: a mission starts on the ground, which is at z = 0, "
             f"got q0 at z = {float(q0[2])}. Fix: a q0 with z = 0."
         )
+    scripted = _scripted(link_dropouts, terminate_at, mission)
     qd0 = [0.0] * 6 if qd0 is None else qd0
     altitude = field_elevation + float(q0[2])
     start = hover_point(
@@ -406,7 +497,7 @@ def quadrotor_system(
         (q, qd) if navigation is None else (navigation.estimate.output_ports)
     )
     command = cascade.allocator.output_ports[0]
-    manager = events = guidance = log = None
+    manager = events = guidance = log = commands = None
     setpoint = position_source.output_ports[0]
     heading = yaw_source.output_ports[0]
     offset = source = None
@@ -418,8 +509,20 @@ def quadrotor_system(
     if mission is not None:
         home = np.asarray(q0, dtype=float)[:3]
         clock = builder.add(Clock(name="mission_clock"))
-        events = builder.add(FlightEvents(mission, home, airframe.mass))
-        manager = builder.add(flight_state_machine())
+        link_input = link_dropouts is not None
+        terminate_input = terminate_at is not None
+        events = builder.add(
+            FlightEvents(
+                mission,
+                home,
+                airframe.mass,
+                link_input=link_input,
+                terminate_input=terminate_input,
+            )
+        )
+        manager = builder.add(
+            flight_state_machine(link_input=link_input, terminate_input=terminate_input)
+        )
         guidance = builder.add(Guidance(mission, home))
         arming = builder.add(Arming(n))
         log = builder.add(TransitionLog())
@@ -445,6 +548,16 @@ def quadrotor_system(
             events.input_ports,
         ):
             builder.connect(source, destination)
+        if scripted is not None:
+            commands = builder.add(_ScriptedCommands(*scripted))
+            read = {port.name: port for port in events.input_ports}
+            for source, name, used in zip(
+                commands.output_ports,
+                ("link_valid", "terminate"),
+                (link_input, terminate_input),
+            ):
+                if used:
+                    builder.connect(source, read[name])
         for port in events.output_ports:
             builder.connect(port, into[port.name])
         builder.connect(now, into["t"])
@@ -522,6 +635,7 @@ def quadrotor_system(
         log=log,
         ground=ground,
         excitation=source,
+        commands=commands,
     )
 
 

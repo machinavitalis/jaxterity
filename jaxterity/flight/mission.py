@@ -11,21 +11,67 @@ turns the estimate, the battery and the GNSS flag into the conditions it reads;
 with its instant and cause. :func:`~jaxterity.flight.quadrotor_system` wires
 them in when given a :class:`Mission`.
 
-Modes (:class:`Mode`) and what leaves each, in order of priority:
+Modes (:class:`Mode`) and what leaves each, in order of priority. "Link" is
+the action of a command link lost for long enough (below); a flight terminated
+goes to *terminated* from every mode, before anything else:
 
-=========  =================================================================
-disarmed   start time reached, with a fix and the battery above reserve →
-           take-off (once: after landing it stays down)
-take-off   GNSS lost → hold; battery below reserve → land; height reached →
-           mission
-mission    GNSS lost → hold; battery below reserve → return; outside the
-           geofence → return; last waypoint reached → return; waypoint
-           reached → the next one
-hold       battery below reserve → land; GNSS still lost → land; GNSS back →
-           the mode it left
-return     GNSS lost → hold; above home → land
-land       on the ground → disarmed
-=========  =================================================================
+===========  ===============================================================
+disarmed     start time reached, with a fix and the battery above reserve
+             (and, with a link action set, the link present) → take-off
+             (once: after landing it stays down)
+take-off     link terminate → terminated; GNSS lost → hold; battery below
+             reserve → land; link land → land; link return → return; link
+             hold → link hold; height reached → mission
+mission      link terminate → terminated; GNSS lost → hold; link land →
+             land; battery below reserve → return; link return → return;
+             outside the geofence → return; link hold → link hold; last
+             waypoint reached → return; waypoint reached → the next one
+hold         link terminate → terminated; battery below reserve → land;
+             link land → land; GNSS still lost → land; GNSS back → the mode
+             it left
+link hold    battery below reserve → land; GNSS lost for
+             ``gnss_land_after`` → land
+return       link terminate → terminated; GNSS lost → hold; link land →
+             land; above home → land
+land         on the ground → disarmed
+terminated   nothing: it is never left
+===========  ===============================================================
+
+*Hold* and *link hold* are both :attr:`Mode.HOLD`; the record's cause tells
+them apart (:attr:`Cause.GNSS_LOST`, :attr:`Cause.LINK_LOST`).
+
+Command link
+------------
+The link follows PX4's data-link-loss failsafe. ``Mission.link_loss_after`` is
+the time without the link before acting (PX4's ``COM_DL_LOSS_T``, 10 s) and
+``Mission.link_loss_action`` what is then done (:class:`LinkLossAction`, with
+the values of PX4's ``NAV_DLL_ACT``; none by default). As in PX4:
+
+* the action taken is not undone when the link comes back (a return goes on, a
+  landing goes on, a link hold goes on until the battery or GNSS conditions end
+  it); a link back inside ``link_loss_after`` changes nothing;
+* the link is not looked at while landing or disarmed, but with an action set
+  the vehicle does not take off without it;
+* between the battery's action and the link's, the more severe is taken: a
+  link landing comes before the battery's return, which comes before a link
+  return or hold.
+
+A link return or hold needs a position, so one that falls due while holding for
+a GNSS fix waits for the fix (PX4 would land instead of returning without
+one); a landing or termination does not wait. PX4's delay in hold before a
+failsafe acts (``COM_FAIL_ACT_T``), its disarm action, its per-mode exceptions
+and an operator taking over are not modelled.
+
+Termination
+-----------
+Once the manager sees the command (at its next sample), :class:`Arming`
+commands every rotor to zero, with no ramp, and the mode is never left: the
+vehicle falls under whatever dynamics it has until the ground catches it, and
+does not arm again.
+
+Both are opt-in: ``link_input`` and ``terminate_input`` of
+:class:`FlightEvents` and :func:`flight_state_machine` add the ports. With no
+link wired the link is present for ever.
 
 "On the ground" is what the vehicle can tell: the commanded thrust under 80 % of
 its weight while it barely moves vertically, for a second.
@@ -34,8 +80,9 @@ The conditions read the estimated state, except the battery's state of charge,
 which is read exactly, as from a perfect battery monitor. A fix counts as
 present while the last one is under 0.3 s old.
 
-Not modelled: an operator or radio link, terrain and obstacles, a rally point,
-a motor or sensor failure, a landing-site check, and any regulatory
+Not modelled: an operator, the radio itself (range, latency, what is sent over
+it; the link is a flag), terrain and obstacles, a rally point, a motor or
+sensor failure, a parachute, a landing-site check, and any regulatory
 requirement.
 
 Frame
@@ -81,6 +128,7 @@ class Mode(enum.IntEnum):
     HOLD = 3
     RETURN = 4
     LAND = 5
+    TERMINATED = 6
 
 
 class Cause(enum.IntEnum):
@@ -98,6 +146,30 @@ class Cause(enum.IntEnum):
     GEOFENCE = 9
     HOME_REACHED = 10
     TOUCHDOWN = 11
+    LINK_LOST = 12
+    TERMINATED = 13
+
+
+class LinkLossAction(enum.IntEnum):
+    """What a lost command link makes the manager do.
+
+    The values are those of PX4's ``NAV_DLL_ACT``; its 6 (disarm) is not
+    offered.
+
+    Frame
+    -----
+    n/a.
+
+    Units
+    -----
+    n/a.
+    """
+
+    NONE = 0
+    HOLD = 1
+    RETURN = 2
+    LAND = 3
+    TERMINATE = 5
 
 
 @dataclasses.dataclass(frozen=True)
@@ -140,14 +212,21 @@ class Mission:
         Height above home beyond which to return, m; ``inf`` for none. Acted on
         while flying the waypoints; the take-off and return heights must be
         below it.
+    link_loss_after : float
+        Time without the command link before acting, s (PX4's
+        ``COM_DL_LOSS_T``).
+    link_loss_action : LinkLossAction
+        What is then done (PX4's ``NAV_DLL_ACT``). Neither matters unless a
+        link is wired; the module's mode table says what each action does.
 
     Raises
     ------
     JaxterityError
         Unless there are 1 to 16 finite waypoints none below home, and every
         value is in the range given above (speeds, heights and radii positive
-        and finite, ``start_time`` not negative, ``battery_reserve`` in
-        ``[0, 1)``).
+        and finite, ``start_time`` and ``link_loss_after`` finite and not
+        negative, ``battery_reserve`` in ``[0, 1)``, ``link_loss_action`` a
+        :class:`LinkLossAction`).
 
     Frame
     -----
@@ -178,6 +257,8 @@ class Mission:
     gnss_land_after: float = 8.0
     geofence_radius: float = 60.0
     geofence_ceiling: float = 40.0
+    link_loss_after: float = 10.0
+    link_loss_action: LinkLossAction = LinkLossAction.NONE
 
     def __post_init__(self):
         refused = JaxterityError(
@@ -221,10 +302,20 @@ class Mission:
                     f"Mission.{name} must be below geofence_ceiling="
                     f"{self.geofence_ceiling}, got {getattr(self, name)}."
                 )
-        if not 0.0 <= self.start_time < math.inf:
+        for name in ("start_time", "link_loss_after"):
+            if not 0.0 <= getattr(self, name) < math.inf:
+                raise JaxterityError(
+                    f"Mission.{name} must be finite and >= 0, got "
+                    f"{getattr(self, name)}."
+                )
+        try:
+            action = LinkLossAction(self.link_loss_action)
+        except ValueError:
             raise JaxterityError(
-                f"Mission.start_time must be finite and >= 0, got {self.start_time}."
-            )
+                "Mission.link_loss_action must be a LinkLossAction, got "
+                f"{self.link_loss_action!r}."
+            ) from None
+        object.__setattr__(self, "link_loss_action", action)
         if not 0.0 <= self.battery_reserve < 1.0:
             raise JaxterityError(
                 "Mission.battery_reserve must be in [0, 1), got "
@@ -257,13 +348,24 @@ class _Conditions(NamedTuple):
 _CONDITIONS = tuple(_Conditions())
 
 
-def flight_state_machine(*, rate_hz: float = _RATE_HZ, name: str = "manager"):
+def flight_state_machine(
+    *,
+    rate_hz: float = _RATE_HZ,
+    name: str = "manager",
+    link_input: bool = False,
+    terminate_input: bool = False,
+):
     """The mode logic as a Jaxonomy ``StateMachine``.
 
     Inputs are the booleans of :class:`FlightEvents` and ``t`` (the time, s);
     outputs ``mode`` (:class:`Mode`), ``wp`` (waypoint index), ``cause``
     (:class:`Cause`) and ``entered`` (the instant of the last change, s). At
     most one transition per period.
+
+    ``terminate_input`` adds the input ``terminate``, and ``link_input`` the
+    input ``uplink`` (the link-loss action due, or 0), both from a
+    :class:`FlightEvents` built with the same flags. The ports are in
+    alphabetical order, so these two come after all the others.
 
     Frame
     -----
@@ -280,6 +382,10 @@ def flight_state_machine(*, rate_hz: float = _RATE_HZ, name: str = "manager"):
     homeward = builder.add_state("return")
     land = builder.add_state("land")
     parked = builder.add_state("landed")
+    terminated = (
+        builder.add_state("terminated") if terminate_input or link_input else None
+    )
+    link_hold = builder.add_state("hold_link") if link_input else None
     holds = {
         resume.name: builder.add_state(f"hold_{resume.name}")
         for resume in (takeoff, mission, homeward)
@@ -292,6 +398,8 @@ def flight_state_machine(*, rate_hz: float = _RATE_HZ, name: str = "manager"):
         land.name: Mode.LAND,
         parked.name: Mode.DISARMED,
         **{hold.name: Mode.HOLD for hold in holds.values()},
+        "hold_link": Mode.HOLD,
+        "terminated": Mode.TERMINATED,
     }
 
     def go(source, dest, guard, cause, *more):
@@ -307,28 +415,61 @@ def flight_state_machine(*, rate_hz: float = _RATE_HZ, name: str = "manager"):
             ],
         )
 
+    # A state's transitions are tried in the order they are added, so these
+    # two helpers add theirs only where the flags ask for the inputs.
+    def end(source, *, link=True):
+        """Termination: commanded, or (``link``) as the link-loss action."""
+        if terminate_input:
+            go(source, terminated, "terminate", Cause.TERMINATED)
+        if link:
+            lost_link(source, LinkLossAction.TERMINATE, terminated)
+
+    def lost_link(source, action, dest):
+        if link_input:
+            go(source, dest, f"uplink == {int(action)}", Cause.LINK_LOST)
+
+    end(idle, link=False)
     go(idle, takeoff, "go and fixed and not low", Cause.START)
 
+    end(takeoff)
     go(takeoff, holds[takeoff.name], "lost", Cause.GNSS_LOST)
     go(takeoff, land, "low", Cause.BATTERY_LOW)
+    lost_link(takeoff, LinkLossAction.LAND, land)
+    lost_link(takeoff, LinkLossAction.RETURN, homeward)
+    lost_link(takeoff, LinkLossAction.HOLD, link_hold)
     go(takeoff, mission, "climbed", Cause.HEIGHT_REACHED)
 
+    end(mission)
     go(mission, holds[mission.name], "lost", Cause.GNSS_LOST)
+    lost_link(mission, LinkLossAction.LAND, land)
     go(mission, homeward, "low", Cause.BATTERY_LOW)
+    lost_link(mission, LinkLossAction.RETURN, homeward)
     go(mission, homeward, "outside", Cause.GEOFENCE)
+    lost_link(mission, LinkLossAction.HOLD, link_hold)
     go(mission, homeward, "reached and last", Cause.MISSION_COMPLETE)
     go(mission, mission, "reached", Cause.WAYPOINT_REACHED, "wp = wp + 1")
 
+    end(homeward)
     go(homeward, holds[homeward.name], "lost", Cause.GNSS_LOST)
+    lost_link(homeward, LinkLossAction.LAND, land)
     go(homeward, land, "home", Cause.HOME_REACHED)
 
     for resume in (takeoff, mission, homeward):
         hold = holds[resume.name]
+        end(hold)
         go(hold, land, "low", Cause.BATTERY_LOW)
+        lost_link(hold, LinkLossAction.LAND, land)
         go(hold, land, "expired", Cause.GNSS_TIMEOUT)
         go(hold, resume, "fixed", Cause.GNSS_REGAINED)
 
+    if link_input:
+        end(link_hold, link=False)
+        go(link_hold, land, "low", Cause.BATTERY_LOW)
+        go(link_hold, land, "expired", Cause.GNSS_TIMEOUT)
+
+    end(land, link=False)
     go(land, parked, "landed", Cause.TOUCHDOWN)
+    end(parked, link=False)
 
     builder.set_initial_state(idle)
     return builder.build(name=name, time_mode="discrete", dt=1.0 / rate_hz)
@@ -339,7 +480,16 @@ class FlightEvents(LeafSystem):
 
     Inputs ``q`` and ``qd`` (the estimate, or the true state), ``thrust`` (the
     velocity loop's command, N), ``gnss_valid``, ``soc``, ``mode``, ``wp`` and
-    ``t``. One boolean output per condition of :func:`flight_state_machine`.
+    ``t``. One output per condition of :func:`flight_state_machine`, boolean but
+    for ``uplink``.
+
+    With ``link_input``, the further input ``link_valid`` (the command link is
+    present) and the further output ``uplink``: the mission's
+    :class:`LinkLossAction` once the link has been gone for longer than
+    ``link_loss_after``, otherwise 0; and ``go`` waits for the link if an
+    action is set. With ``terminate_input``, the further input ``terminate``
+    (end the flight) and output ``terminate``. These ports are appended after
+    the others, the link's input before the termination's.
 
     Args
     ----
@@ -353,6 +503,8 @@ class FlightEvents(LeafSystem):
         Rate of the timers.
     name : str
         Block name.
+    link_input, terminate_input : bool
+        Read a command link; read a termination command.
 
     Frame
     -----
@@ -380,8 +532,12 @@ class FlightEvents(LeafSystem):
         *,
         rate_hz: float = _RATE_HZ,
         name: str = "flight_events",
+        link_input: bool = False,
+        terminate_input: bool = False,
     ):
         super().__init__(name=name)
+        self.link_input = bool(link_input)
+        self.terminate_input = bool(terminate_input)
         self.mission = mission
         self.dt = 1.0 / float(rate_hz)
         self._waypoints = np.asarray(mission.waypoints, dtype=float)
@@ -411,8 +567,25 @@ class FlightEvents(LeafSystem):
             "t",
         ):
             self.declare_input_port(name=port)
-        # [time without a fix, time settled on the ground]
-        self.declare_discrete_state(default_value=jnp.zeros(2))
+        extra_inputs: dict[str, str] = {}
+        extra_outputs: dict[str, str] = {}
+        extra_parameters: dict[str, str] = {}
+        if self.link_input:
+            self.declare_input_port(name="link_valid")
+            self.declare_dynamic_parameter(
+                "link_loss_after", jnp.asarray(mission.link_loss_after, dtype=float)
+            )
+            self.declare_dynamic_parameter(
+                "link_loss_action", jnp.asarray(int(mission.link_loss_action))
+            )
+            extra_inputs["link_valid"] = "1"
+            extra_parameters.update(link_loss_after="s", link_loss_action="1")
+        if self.terminate_input:
+            self.declare_input_port(name="terminate")
+            extra_inputs["terminate"] = "1"
+        # [time without a fix, time settled on the ground], then with a link
+        # [time without it]
+        self.declare_discrete_state(default_value=jnp.zeros(2 + self.link_input))
         self.declare_periodic_update(self._update, period=self.dt, offset=0.0)
         for index, condition in enumerate(_CONDITIONS):
             self.declare_output_port(
@@ -420,6 +593,16 @@ class FlightEvents(LeafSystem):
                 name=condition,
                 default_value=jnp.asarray(False),
             )
+        if self.terminate_input:
+            self.declare_output_port(
+                self._terminate, name="terminate", default_value=jnp.asarray(False)
+            )
+            extra_outputs["terminate"] = "1"
+        if self.link_input:
+            self.declare_output_port(
+                self._uplink, name="uplink", default_value=jnp.asarray(0)
+            )
+            extra_outputs["uplink"] = "1"
         declare_units(
             self,
             inputs={  # q and qd hold several units
@@ -429,8 +612,9 @@ class FlightEvents(LeafSystem):
                 "mode": "1",
                 "wp": "1",
                 "t": "s",
+                **extra_inputs,
             },
-            outputs={condition: "1" for condition in _CONDITIONS},
+            outputs={**{c: "1" for c in _CONDITIONS}, **extra_outputs},
             parameters={
                 "home": "m",
                 "mass": "kg",
@@ -442,11 +626,14 @@ class FlightEvents(LeafSystem):
                 "gnss_land_after": "s",
                 "geofence_radius": "m",
                 "geofence_ceiling": "m",
+                **extra_parameters,
             },
         )
 
-    def _update(self, time, state, q, qd, thrust, valid, soc, mode, wp, t, **params):
-        lost_for, settled = state.discrete_state
+    def _update(
+        self, time, state, q, qd, thrust, valid, soc, mode, wp, t, *more, **params
+    ):
+        lost_for, settled = state.discrete_state[:2]
         lost_for = jnp.where(valid > 0.5, 0.0, lost_for + self.dt)
         resting = (
             (mode == Mode.LAND)
@@ -454,10 +641,22 @@ class FlightEvents(LeafSystem):
             & (jnp.abs(qd[2]) < self.STILL)
         )
         settled = jnp.where(resting, settled + self.dt, 0.0)
-        return jnp.stack([lost_for, settled])
+        timers = [lost_for, settled]
+        if self.link_input:  # more[0] is link_valid
+            timers.append(
+                jnp.where(more[0] > 0.5, 0.0, state.discrete_state[2] + self.dt)
+            )
+        return jnp.stack(timers)
+
+    def _terminate(self, time, state, *inputs, **params):
+        return inputs[-1] > 0.5  # the last input
+
+    def _uplink(self, time, state, *inputs, **params):
+        due = state.discrete_state[2] > params["link_loss_after"]
+        return jnp.where(due, params["link_loss_action"], 0)
 
     def _all(self, state, q, qd, thrust, valid, soc, mode, wp, t, params):
-        lost_for, settled = state.discrete_state
+        lost_for, settled = state.discrete_state[:2]
         offset = q[:3] - params["home"]
         horizontal = jnp.sqrt(jnp.sum(offset[:2] ** 2))
         n = self._waypoints.shape[0]
@@ -480,10 +679,14 @@ class FlightEvents(LeafSystem):
         )
 
     def _condition(self, index):
-        def calc(time, state, q, qd, thrust, valid, soc, mode, wp, t, **params):
-            return self._all(state, q, qd, thrust, valid, soc, mode, wp, t, params)[
+        def calc(time, state, q, qd, thrust, valid, soc, mode, wp, t, *more, **params):
+            value = self._all(state, q, qd, thrust, valid, soc, mode, wp, t, params)[
                 index
             ]
+            if self.link_input and _CONDITIONS[index] == "go":
+                absent = (more[0] <= 0.5) & (params["link_loss_action"] != 0)
+                value = value & ~absent
+            return value
 
         return calc
 
@@ -498,7 +701,8 @@ class Guidance(LeafSystem):
     The target of each mode is, disarmed: home; take-off: above home; mission:
     the waypoint; hold: where the hold began; return: above home at the return
     height; land: below home if the vehicle returned there, otherwise below
-    where the landing began. The setpoint moves toward its target at the
+    where the landing began; terminated: where the flight was ended (nothing
+    flies there: the rotors are stopped). The setpoint moves toward its target at the
     mission's speeds, so the loops follow a moving point instead of a step; a
     hold, and a landing that is not at home, start it at the vehicle.
 
@@ -588,7 +792,11 @@ class Guidance(LeafSystem):
         anchor = jnp.where(changed, q[:3], anchor)
         home = params["home"]
         returned = cause == Cause.HOME_REACHED
-        at_vehicle = (mode == Mode.HOLD) | ((mode == Mode.LAND) & ~returned)
+        at_vehicle = (
+            (mode == Mode.HOLD)
+            | (mode == Mode.TERMINATED)
+            | ((mode == Mode.LAND) & ~returned)
+        )
         setpoint = jnp.where(changed & at_vehicle, anchor, setpoint)
 
         up = jnp.array([0.0, 0.0, 1.0])
@@ -602,6 +810,7 @@ class Guidance(LeafSystem):
                 anchor,  # hold
                 home + params["return_height"] * up,
                 jnp.stack([over[0], over[1], home[2] - self.UNDERSHOOT]),
+                anchor,  # terminated
             ]
         )
         delta = targets[mode] - setpoint
@@ -618,7 +827,8 @@ class Guidance(LeafSystem):
 
 
 class Arming(LeafSystem):
-    """Rotor-speed commands: zero while disarmed, ramped up after arming.
+    """Rotor-speed commands: zero while disarmed or terminated, ramped up after
+    arming.
 
     Inputs ``speed_command`` (rad/s) and ``mode``; outputs ``armed_command``,
     the command scaled by the part of ``spool_time`` since arming, so that
@@ -683,15 +893,18 @@ class Arming(LeafSystem):
             parameters={"spool_time": "s"},
         )
 
+    @staticmethod
+    def _live(mode):
+        """Neither disarmed nor terminated."""
+        return (mode != Mode.DISARMED) & (mode != Mode.TERMINATED)
+
     def _update(self, time, state, command, mode, **params):
-        armed_for = jnp.where(
-            mode != Mode.DISARMED, state.discrete_state + self.dt, 0.0
-        )
+        armed_for = jnp.where(self._live(mode), state.discrete_state + self.dt, 0.0)
         return jnp.minimum(armed_for, params["spool_time"])
 
     def _armed(self, time, state, command, mode, **params):
         part = jnp.clip(state.discrete_state[0] / params["spool_time"], 0.0, 1.0)
-        return jnp.where(mode != Mode.DISARMED, part, 0.0) * command
+        return jnp.where(self._live(mode), part, 0.0) * command
 
     def _disarmed(self, time, state, *inputs, **params):
         return state.discrete_state[0] <= 0.0  # until the ramp has begun
@@ -911,6 +1124,7 @@ __all__ = [
     "FlightEvents",
     "GroundContact",
     "Guidance",
+    "LinkLossAction",
     "Mission",
     "Mode",
     "Transition",

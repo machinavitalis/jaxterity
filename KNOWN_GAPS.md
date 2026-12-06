@@ -189,10 +189,23 @@ Each entry has the same shape:
 - **Area**: `jaxterity/flight/mission.py`
 - **Status**: partial
 - **What works**: arming, take-off, waypoints, return, landing and the battery,
-  GNSS and geofence failsafes, as a state machine at 50 Hz, with a record.
+  GNSS, geofence and command-link failsafes, and flight termination, as a state
+  machine at 50 Hz, with a record.
 - **What it is not**: an autopilot or a safety case, and checked against no
-  rule. No operator or radio link, terrain or obstacles, rally point,
-  motor or sensor fault, pre-landing site check or re-arming. The battery
+  rule. No operator, terrain or obstacles, rally point, motor or sensor fault,
+  parachute, pre-landing site check or re-arming.
+- **Command link**: a flag, with no radio behind it (range, latency, traffic).
+  It follows PX4's data-link-loss parameters, without PX4's delay in hold
+  before acting (`COM_FAIL_ACT_T`), disarm action, per-mode exceptions or an
+  operator taking over, so a link hold goes on until the battery or GNSS
+  conditions end it. A link return or hold due while holding for a GNSS fix
+  waits for the fix, where PX4 would land.
+- **Termination**: a command to stop the rotors, read at the manager's samples
+  (up to 20 ms late; a shorter pulse can be missed). The motor model then
+  brakes the propellers, as on disarm. The MCP tool offers neither it nor the
+  link. How far a terminated vehicle goes is tested only in still air on the
+  true state, with the ground's spring and damper for an impact: it says
+  nothing about damage. The battery
   monitor reads the true charge, and the reserve is a fixed fraction, not an
   estimate of the energy to get home: on a mission longer than the pack the
   vehicle turns back, comes down where the pack empties and stays in return.

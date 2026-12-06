@@ -340,6 +340,28 @@ The manager, guidance and ground are `system.manager`, `system.guidance` and
 `system.ground`; the notebooks `examples/quadrotor_part_*.ipynb` walk through a
 mission in wind and two failures. Simulation only.
 
+The mission can also lose its command link, and be terminated:
+
+```python
+from jaxterity.flight import LinkLossAction
+
+system = quadrotor_system(
+    x500_airframe(), x500.propulsion(), x500.battery(),
+    mission=Mission(link_loss_after=5.0, link_loss_action=LinkLossAction.RETURN),
+    link_dropouts=[(12.0, float("inf"))],   # (start, end) windows, s
+    terminate_at=float("inf"),              # wired; set per context
+)
+```
+
+The link follows PX4's data-link-loss failsafe (`COM_DL_LOSS_T`, `NAV_DLL_ACT`;
+none by default): what was started is not undone when the link returns, and with
+an action set it does not take off without the link. A terminated flight has its
+rotors commanded to zero and never arms again. `system.commands` holds
+`link_dropouts` and `terminate_at` as parameters, to vary per context. With your
+own signals, build `FlightEvents` and `flight_state_machine` with
+`link_input=True` / `terminate_input=True`: the new ports come after the others.
+The mode table is in `help(jaxterity.flight.mission)`.
+
 #### Calibrating a multirotor from its flight
 
 `sysid.MultirotorRecipe(airframe, propulsion, battery)` is a sysid recipe,
