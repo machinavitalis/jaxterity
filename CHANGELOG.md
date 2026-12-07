@@ -4,7 +4,7 @@ A snapshot of what Jaxterity implements today, grouped by area. For what is
 *not* yet done see [`KNOWN_GAPS.md`](KNOWN_GAPS.md); for the evidence behind
 each capability see [`CLAIMS.md`](CLAIMS.md).
 
-## [Unreleased]
+## [1.5.0] - 2026-12-07
 
 - **A rotor layer for multirotors** (`jaxterity.actuators`): `Rotors` (hub
   positions, spins, `k_f`, `k_m`, top speed; `quad_x` in PX4's motor order),
@@ -117,6 +117,9 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   in `test_robot_block.py` runs at the module's RK4 step instead of `auto`,
   which reads the loop as stiff and compiles BDF's solve over the arm. The
   test's peak goes from 4.32 to 0.79 GB and its time from 57.7 to 28.8 s.
+- **Requires jaxonomy 3.7**: the core dependency is `jaxonomy>=3.7,<4`; the
+  flight stack uses its atmosphere, wind shear, low-altitude turbulence and
+  electric propulsion.
 
 ## [1.4.0] - 2026-11-28
 
