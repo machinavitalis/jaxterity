@@ -371,7 +371,7 @@ a gust follow the wind speed; setting the shear block's `speed` by hand does not
 move them. Build one context for the key, then set inside the function:
 
 ```python
-context = system.context(jax.random.PRNGKey(0))      # not traceable: outside
+context = system.context(jax.random.PRNGKey(0))      # once, outside
 
 def landing_error(speed, payload, soc):
     moved = system.with_conditions(
@@ -386,6 +386,25 @@ The controllers stay designed for the bare airframe. A diagram of your own takes
 `set_wind(context, blocks, wind, ...)`, `set_soc(context, propulsion, soc)` and
 `set_flying_mass(context, body, mass, ground=..., truth=...)`; what is fixed at
 build, and a gradient across a mode change, are in `KNOWN_GAPS.md`.
+
+The random streams vary the same way: `with_conditions(context,
+gust_key=..., sensor_key=...)` sets the turbulence's gusts and every sensor's
+noise from a key, traced or not, so each member of a `vmap` over seeds flies
+the flight `system.context(jax.random.PRNGKey(seed))` gives:
+
+```python
+def member(seed, payload):
+    key = jax.random.PRNGKey(seed)
+    moved = system.with_conditions(
+        context, payload=payload, gust_key=key, sensor_key=key)
+    result = jaxonomy.simulate(system.diagram, moved, (0.0, 45.0), options=options)
+    return result.context[system.body.system_id].continuous_state[:2]
+
+errors = jax.jit(jax.vmap(member))(jnp.arange(64), payloads)
+```
+
+A diagram of your own takes `seed_turbulence(context, wind_blocks.turbulence,
+key)` and `seed_sensors(context, navigation_blocks, key)`.
 
 #### Calibrating a multirotor from its flight
 

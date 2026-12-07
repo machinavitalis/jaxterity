@@ -163,9 +163,9 @@ Each entry has the same shape:
   taken at a nominal height and the steady wind speed there; they do not follow
   the vehicle, and a context takes them from a new speed only through
   `set_wind` (see "Many flights from one build"). Every rotor sees the same air. No terrain, thermals or
-  measured wind. Turbulence is seeded through `QuadrotorSystem.context(key)`, one
-  context per run, so the key itself cannot be traced or swept inside `jit`.
-- **Workaround**: build contexts for the keys up front and stack them to `vmap`.
+  measured wind. The discrete gust has no randomness: its shape and start are
+  as built, whatever the key.
+- **Workaround**: build a gust of the shape wanted.
 
 ### Navigation estimator
 
@@ -237,17 +237,24 @@ Each entry has the same shape:
 ### Many flights from one build
 
 - **Area**: `jaxterity/flight/system.py` (`QuadrotorSystem.with_conditions`,
-  `set_flying_mass`), `environment.py` (`set_wind`), `propulsion.py`
-  (`set_soc`)
+  `set_flying_mass`), `environment.py` (`set_wind`, `seed_turbulence`),
+  `navigation.py` (`seed_sensors`), `propulsion.py` (`set_soc`)
 - **Status**: partial
 - **What works**: the wind's speed and direction, a payload's mass and the
   start charge are values of a context, traceable, so one built system flies
   under `vmap` over any of them and has forward- and reverse-mode gradients
-  with respect to them on a flight without a mode change.
+  with respect to them on a flight without a mode change. So are the
+  turbulence's and the sensors' random streams, from a key each
+  (`gust_key`, `sensor_key`), with no gradient: a member is reproduced from
+  its key alone.
 - **What it is not**: a context's other values. What the build fixes stays: the
   turbulence's nominal height and sample time, the shear law, and the Dryden
-  lengths, which follow the height alone; the random streams, which come from
-  the context's key (stack contexts to vary them); and every check made at
+  lengths, which follow the height alone; how a stream comes from its key (the
+  key folded with each block's name; the sensors take the default threefry
+  keys only), so one key sets all the sensors together and a single sensor's
+  stream is set only by hand, through its `noise_key` parameter; the sensors'
+  noise levels and biases, which the filter was tuned to; the discrete gust's
+  shape, which has no randomness; and every check made at
   build, so a payload the rotors cannot lift, or a charge that cannot hover the
   airframe, is flown and not refused. The payload is a point mass at the centre
   of mass: it adds mass and no inertia, offset or swing. The controllers, the

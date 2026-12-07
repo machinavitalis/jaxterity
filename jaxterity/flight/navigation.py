@@ -842,6 +842,12 @@ class _Concatenate(LeafSystem):
 def seed_sensors(context, blocks: NavigationBlocks, key=None):
     """``context`` with every sensor's noise stream taken from the run's key.
 
+    Each sensor's stream is the key folded with the sensor's name, so the
+    sensors draw independent noise, one key always gives the same noise, and
+    two keys (``PRNGKey(k)`` and ``PRNGKey(k + 1)``) give independent noise.
+    ``key`` may be traced: under ``jax.vmap`` over keys one context flies
+    different sensor noise per member.
+
     Args
     ----
     context : jaxonomy context

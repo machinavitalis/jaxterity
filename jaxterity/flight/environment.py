@@ -646,10 +646,18 @@ def set_wind(
 
 
 def seed_turbulence(context, turbulence, key=None):
-    """``context`` with the turbulence started from the run's ``key``.
+    """``context`` with the turbulence's gust stream taken from ``key``.
 
     The block's stream is the key folded with the block's name, as the sampled
-    sensors' are.
+    sensors' are; its start is a draw of the filters' stationary state from
+    that stream. One key always gives the same gusts, so a flight is
+    reproduced from its key alone, and two keys give independent gusts:
+    ``jax.random.PRNGKey(k)`` and ``PRNGKey(k + 1)`` are as independent as any
+    two keys.
+
+    ``key`` may be traced: under ``jax.vmap`` over keys one context flies a
+    different gust history per member, each the one :meth:`QuadrotorSystem.
+    context` gives for that key.
 
     Args
     ----
@@ -658,8 +666,8 @@ def seed_turbulence(context, turbulence, key=None):
     turbulence : DrydenTurbulence
         The block, from :class:`WindBlocks`.
     key : jax.random.PRNGKey or None
-        The run's key; None is ``PRNGKey(0)``. Not traceable: build one
-        context per key and stack them to ``vmap``.
+        The flight's key, raw (``PRNGKey(seed)``) or typed
+        (``jax.random.key(seed)``); None is ``PRNGKey(0)``.
 
     Frame
     -----
@@ -672,9 +680,37 @@ def seed_turbulence(context, turbulence, key=None):
     seed = jax.random.randint(
         block_key(key, turbulence.name), (), 0, np.iinfo(np.int32).max
     )
-    state = turbulence.rng_state_for_seed(int(seed))
+    try:
+        state = turbulence.rng_state_for_seed(int(seed))
+    except jax.errors.ConcretizationTypeError:
+        state = _turbulence_start(context[turbulence.system_id].discrete_state, seed)
     block = context[turbulence.system_id].with_discrete_state(state)
     return context.with_subcontext(turbulence.system_id, block)
+
+
+def _turbulence_start(state, seed):
+    """``turbulence.rng_state_for_seed(seed)`` for a traced ``seed``.
+
+    The engine's method takes a Python integer. This is the same draw on a
+    traced one in ``[0, 2**31)``: the key ``PRNGKey(seed)`` makes, split once,
+    and the filters' stationary state at unit intensity from the subkey, in
+    the block's ``state`` (its discrete state on a context).
+    A test holds the two equal, bit for bit.
+    """
+    raw = jnp.stack([jnp.zeros((), jnp.uint32), jnp.asarray(seed).astype(jnp.uint32)])
+    key, subkey = jax.random.split(raw)
+    z = jax.random.normal(subkey, (5,))
+    r = np.sqrt(0.5)
+    x = jnp.stack(
+        [
+            z[0],
+            r * z[1],
+            0.5 * r * (z[1] + z[2]),
+            r * z[3],
+            0.5 * r * (z[3] + z[4]),
+        ]
+    )
+    return state._replace(key=key, x=x)
 
 
 class AirData(LeafSystem):

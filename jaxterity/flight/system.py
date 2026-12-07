@@ -249,8 +249,9 @@ class QuadrotorSystem:
         ----
         key : jax.random.PRNGKey or None
             The run's key: every random source of the system takes its stream
-            from it. None is ``PRNGKey(0)``. Not traceable: to ``vmap`` over
-            runs, build one context per key and stack them.
+            from it. None is ``PRNGKey(0)``. To fly many keys from one
+            context, :meth:`with_conditions` sets them (``gust_key``,
+            ``sensor_key``), traced or not.
 
         Frame
         -----
@@ -268,7 +269,15 @@ class QuadrotorSystem:
         return context
 
     def with_conditions(
-        self, context, *, wind_speed=None, wind_from=None, payload=None, soc=None
+        self,
+        context,
+        *,
+        wind_speed=None,
+        wind_from=None,
+        payload=None,
+        soc=None,
+        gust_key=None,
+        sensor_key=None,
     ):
         """``context`` with the conditions a study varies set, nothing rebuilt.
 
@@ -276,15 +285,19 @@ class QuadrotorSystem:
         under ``jax.vmap`` and has a gradient with respect to them under
         ``jax.grad``. A flight without a mode change, as a hover is, has a
         smooth outcome in them; across a change of mode the module documents
-        gradients as unsound. The context keeps its random streams
-        (:meth:`context`'s ``key``): stack contexts of different keys to vary
-        those.
+        gradients as unsound. The random streams are set by ``gust_key`` and
+        ``sensor_key``; one not given keeps the stream the context holds
+        (:meth:`context`'s ``key``). A flight given the key ``k`` for both is
+        the flight of ``context(k)``.
 
         What stays as built: the turbulence's nominal height and sample time,
         the shear law and what the checks at build were made against (the
         pack's ability to hover the airframe at its charge, the controllers'
         design mass); a payload the rotors cannot lift, or a charge that cannot
-        hover the airframe, is flown, not refused.
+        hover the airframe, is flown, not refused. Of the random streams, how
+        each comes from its key (folded with the block's name), the sensors'
+        noise levels and biases, and the discrete gust's shape, which has no
+        randomness, stay too; a key has no gradient.
 
         Args
         ----
@@ -300,6 +313,13 @@ class QuadrotorSystem:
             flying body's own (:func:`set_flying_mass`). 0 is the body as built.
         soc : float or None
             Start charge, in ``[0, 1]`` (:func:`~jaxterity.flight.set_soc`).
+        gust_key : jax.random.PRNGKey or None
+            The turbulence's stream (:func:`~jaxterity.flight.seed_turbulence`):
+            its gust history and start. ``PRNGKey(k)`` for member ``k`` gives
+            each member gusts of its own, reproduced from ``k`` alone.
+        sensor_key : jax.random.PRNGKey or None
+            Every sensor's noise stream (:func:`~jaxterity.flight.seed_sensors`),
+            each the key folded with the sensor's name.
 
         Returns
         -------
@@ -311,7 +331,9 @@ class QuadrotorSystem:
         JaxterityError
             If a wind is given and the system was built with a constant wind
             vector; if ``soc`` is given and the system was built with
-            ``network=True``; or a concrete value is out of range.
+            ``network=True``; if ``gust_key`` is given and the wind has no
+            turbulence, or ``sensor_key`` and the system has no sensors; or a
+            concrete value is out of range.
 
         Frame
         -----
@@ -358,6 +380,22 @@ class QuadrotorSystem:
                     "it at the charge, or use network=False."
                 )
             context = set_soc(context, self.propulsion, soc)
+        if gust_key is not None:
+            if self.turbulence is None:
+                raise JaxterityError(
+                    "with_conditions: gust_key is given and this system has no "
+                    "turbulence. Fix: build it with Wind(..., turbulence=True), "
+                    "or leave gust_key out."
+                )
+            context = seed_turbulence(context, self.turbulence, gust_key)
+        if sensor_key is not None:
+            if self.navigation is None:
+                raise JaxterityError(
+                    "with_conditions: sensor_key is given and this system has no "
+                    "sensors. Fix: build it with sensors=SensorSettings(), or "
+                    "leave sensor_key out."
+                )
+            context = seed_sensors(context, self.navigation, sensor_key)
         return context
 
     def transitions(self, context) -> list[Transition]:

@@ -39,6 +39,11 @@ each capability see [`CLAIMS.md`](CLAIMS.md).
   the start charge are set on a context, so one `quadrotor_system` flies under
   `vmap` and has gradients with respect to them. Flights that set none are
   unchanged.
+- **One built flight, many random streams** (`QuadrotorSystem.with_conditions(
+  gust_key=..., sensor_key=...)`, `flight.seed_turbulence`, `seed_sensors`):
+  the turbulence's and the sensors' keys are set on a context and may be
+  traced, so the members of a `vmap` each fly their own gusts and noise, the
+  flight `context(key)` gives. Flights that set none are unchanged.
 - **The flight cascade in your own diagram** (`flight.add_cascade`,
   `wire_cascade`, `CascadeBlocks`): the four loops and the allocator that
   `quadrotor_diagram` and `quadrotor_system` are built with.

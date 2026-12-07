@@ -36,6 +36,7 @@ from .environment import (
     frd_to_body,
     ned_to_world,
     px4_attitude_to_world,
+    seed_turbulence,
     set_wind,
     turbulence_parameters,
 )
@@ -73,6 +74,7 @@ from .navigation import (
     NavigationBlocks,
     SampledNoise,
     SensorSettings,
+    seed_sensors,
 )
 from .propulsion import (
     Circuit,
@@ -173,4 +175,6 @@ __all__ = [
     "quadrotor_system",
     "QuadrotorSystem",
     "set_flying_mass",
+    "seed_turbulence",
+    "seed_sensors",
 ]
